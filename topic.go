@@ -1,0 +1,425 @@
+package egq
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/egdaemon/eg/egq/egqpb"
+	"github.com/zeebo/xxh3"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	// DefaultBuckets a window is spread across.
+	DefaultBuckets = 4
+	// DefaultInflightTimeout before an unacknowledged message is delivered again.
+	DefaultInflightTimeout = 30 * time.Second
+)
+
+// TopicOption configures a topic.
+type TopicOption func(*egqpb.TopicOptions)
+
+// TopicOptionBuckets the number of logs each window of the topic is spread across, between 1 and MaxBuckets.
+func TopicOptionBuckets(n uint32) TopicOption {
+	return func(o *egqpb.TopicOptions) {
+		o.Buckets = n
+	}
+}
+
+// TopicOptionInflightTimeout how long a delivered message may go unacknowledged before it is delivered again.
+func TopicOptionInflightTimeout(d time.Duration) TopicOption {
+	return func(o *egqpb.TopicOptions) {
+		o.InflightTimeoutNs = int64(d)
+	}
+}
+
+func topicoptions(options ...TopicOption) *egqpb.TopicOptions {
+	o := &egqpb.TopicOptions{}
+	for _, opt := range options {
+		opt(o)
+	}
+
+	return normalizetopic(o)
+}
+
+func normalizetopic(o *egqpb.TopicOptions) *egqpb.TopicOptions {
+	if o.Buckets == 0 {
+		o.Buckets = DefaultBuckets
+	}
+
+	if o.InflightTimeoutNs <= 0 {
+		o.InflightTimeoutNs = int64(DefaultInflightTimeout)
+	}
+
+	return o
+}
+
+func validatetopic(name string, o *egqpb.TopicOptions) error {
+	if name == "" {
+		return fmt.Errorf("%w: topic name is required", ErrInvalid)
+	}
+
+	if o.Buckets > MaxBuckets {
+		return fmt.Errorf("%w: %d buckets exceeds the maximum of %d", ErrInvalid, o.Buckets, MaxBuckets)
+	}
+
+	return nil
+}
+
+const topicoptionsfile = "topic.pb"
+
+func writetopicoptions(dir string, o *egqpb.TopicOptions) error {
+	encoded, err := proto.Marshal(o)
+	if err != nil {
+		return err
+	}
+
+	return writeatomic(filepath.Join(dir, topicoptionsfile), encoded)
+}
+
+func readtopicoptions(dir string) (*egqpb.TopicOptions, error) {
+	encoded, err := os.ReadFile(filepath.Join(dir, topicoptionsfile))
+	if err != nil {
+		return nil, err
+	}
+
+	o := &egqpb.TopicOptions{}
+	if err := proto.Unmarshal(encoded, o); err != nil {
+		return nil, err
+	}
+
+	return normalizetopic(o), nil
+}
+
+// writeatomic replaces the file at path with data, readers see either the old or the new contents.
+func writeatomic(path string, data []byte) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		return err
+	}
+
+	if err = tmp.Sync(); err != nil {
+		return err
+	}
+
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp.Name(), path)
+}
+
+// topic is an open topic: its logs and channels.
+type topic struct {
+	name string
+	id   [16]byte
+	dir  string
+	// how often channels write their state to disk.
+	flush time.Duration
+
+	// mu guards everything below; appends are serialized by it.
+	mu      sync.Mutex
+	options *egqpb.TopicOptions
+	// committed size of every log, readers never read past it.
+	sizes map[segkey]int64
+	// windows with at least one log, ascending. the last is the head, the only window written to.
+	windows []int64
+	// timestamp of the last record written, timestamps strictly increase.
+	last     int64
+	writers  map[segkey]*os.File
+	readers  map[segkey]*os.File
+	notify   chan struct{}
+	channels map[string]*channel
+	closed   bool
+	done     chan struct{}
+}
+
+func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
+	options, err := readtopicoptions(dir)
+	if err != nil {
+		return nil, fmt.Errorf("topic %q: %w", name, err)
+	}
+
+	sizes, err := scansegments(dir)
+	if err != nil {
+		return nil, fmt.Errorf("topic %q: %w", name, err)
+	}
+
+	t := &topic{
+		name:     name,
+		id:       TopicID(name),
+		dir:      dir,
+		flush:    flush,
+		options:  options,
+		sizes:    sizes,
+		writers:  make(map[segkey]*os.File),
+		readers:  make(map[segkey]*os.File),
+		notify:   make(chan struct{}),
+		channels: make(map[string]*channel),
+		done:     make(chan struct{}),
+	}
+
+	for k := range sizes {
+		if _, found := slices.BinarySearch(t.windows, k.window); !found {
+			t.windows = append(t.windows, k.window)
+			slices.Sort(t.windows)
+		}
+	}
+
+	// only the head window is ever written to, so only its logs can hold a torn record.
+	if head, ok := t.head(); ok {
+		for k := range sizes {
+			if k.window != head {
+				continue
+			}
+
+			size, last, err := recoverlog(segpath(dir, k))
+			if err != nil {
+				return nil, fmt.Errorf("topic %q: recover %d.%d: %w", name, k.window, k.bucket, err)
+			}
+
+			t.sizes[k] = size
+			t.last = max(t.last, last)
+		}
+	}
+
+	return t, nil
+}
+
+func (t *topic) head() (int64, bool) {
+	if len(t.windows) == 0 {
+		return 0, false
+	}
+
+	return t.windows[len(t.windows)-1], true
+}
+
+func (t *topic) inflightTimeout() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return time.Duration(t.options.InflightTimeoutNs)
+}
+
+// changed is closed the next time a message is appended or the topic closes.
+func (t *topic) changed() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.notify
+}
+
+func bucketof(ts int64, buckets uint32) uint8 {
+	return uint8(xxh3.Hash(binary.BigEndian.AppendUint64(nil, uint64(ts))) % uint64(buckets))
+}
+
+// append the message to the log, it is durable once append returns.
+func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return ID{}, ErrTopicClosed
+	}
+
+	ts := max(now.UnixNano(), t.last+1)
+	k := segkey{window: time.Unix(0, ts).Truncate(Window).UnixMilli(), bucket: bucketof(ts, t.options.Buckets)}
+
+	encoded, err := encoderecord(&egqpb.Record{TsNs: ts, DelayNs: int64(delay), Body: body})
+	if err != nil {
+		return ID{}, err
+	}
+
+	w, err := t.writer(k)
+	if err != nil {
+		return ID{}, err
+	}
+
+	offset := t.sizes[k]
+	if _, err := w.WriteAt(encoded, offset); err != nil {
+		return ID{}, err
+	}
+
+	if err := w.Sync(); err != nil {
+		return ID{}, err
+	}
+
+	t.last = ts
+	t.sizes[k] = offset + int64(len(encoded))
+	if head, ok := t.head(); !ok || head < k.window {
+		t.windows = append(t.windows, k.window)
+	}
+
+	close(t.notify)
+	t.notify = make(chan struct{})
+
+	return NewID(windowID(k.window), k.bucket, offset), nil
+}
+
+// writer for the log, writers of previous windows are closed since they'll never be written again.
+func (t *topic) writer(k segkey) (*os.File, error) {
+	if w, ok := t.writers[k]; ok {
+		return w, nil
+	}
+
+	for wk, w := range t.writers {
+		if wk.window < k.window {
+			w.Close()
+			delete(t.writers, wk)
+		}
+	}
+
+	path := segpath(t.dir, k)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+
+	w, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+
+	t.writers[k] = w
+	return w, nil
+}
+
+// segment the committed sizes of the logs of the window, indexed by bucket.
+func (t *topic) segment(window int64) []int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	var sizes []int64
+	for k, size := range t.sizes {
+		if k.window != window {
+			continue
+		}
+
+		if int(k.bucket) >= len(sizes) {
+			sizes = append(sizes, make([]int64, int(k.bucket)+1-len(sizes))...)
+		}
+		sizes[k.bucket] = size
+	}
+
+	return sizes
+}
+
+// after the first window after the given one. a window is only written to while it is the head,
+// so once a window has a successor it is complete.
+func (t *topic) after(window int64) (int64, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	i, found := slices.BinarySearch(t.windows, window)
+	if found {
+		i++
+	}
+
+	if i >= len(t.windows) {
+		return 0, false
+	}
+
+	return t.windows[i], true
+}
+
+// read the record at the offset of the log.
+func (t *topic) read(k segkey, offset int64) (*egqpb.Record, int64, error) {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil, 0, ErrTopicClosed
+	}
+
+	if offset >= t.sizes[k] {
+		t.mu.Unlock()
+		return nil, 0, fmt.Errorf("%w: offset %d beyond the log %d.%d", ErrNotFound, offset, k.window, k.bucket)
+	}
+
+	r, ok := t.readers[k]
+	if !ok {
+		var err error
+		if r, err = os.Open(segpath(t.dir, k)); err != nil {
+			t.mu.Unlock()
+			return nil, 0, err
+		}
+		t.readers[k] = r
+	}
+	t.mu.Unlock()
+
+	return readrecord(r, offset)
+}
+
+// readid the record of the message.
+func (t *topic) readid(id ID) (*egqpb.Record, error) {
+	rec, _, err := t.read(segkey{window: id.windowms(), bucket: id.Bucket()}, id.Offset())
+	return rec, err
+}
+
+// channel opens the channel of the topic, creating it if necessary.
+func (t *topic) channel(name string) (*channel, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return nil, ErrTopicClosed
+	}
+
+	if c, ok := t.channels[name]; ok {
+		return c, nil
+	}
+
+	c, err := openchannel(t, name)
+	if err != nil {
+		return nil, err
+	}
+
+	t.channels[name] = c
+	return c, nil
+}
+
+// close the topic, its channels are flushed and every waiter released.
+func (t *topic) close() error {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return nil
+	}
+
+	t.closed = true
+	close(t.done)
+	close(t.notify)
+	t.notify = make(chan struct{})
+	channels := t.channels
+	t.channels = nil
+	t.mu.Unlock()
+
+	var errs []error
+	for _, c := range channels {
+		errs = append(errs, c.close())
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, f := range t.writers {
+		errs = append(errs, f.Close())
+	}
+	for _, f := range t.readers {
+		errs = append(errs, f.Close())
+	}
+	t.writers, t.readers = nil, nil
+
+	return errors.Join(errs...)
+}

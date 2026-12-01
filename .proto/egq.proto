@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package egq;
+
+option go_package = "github.com/egdaemon/eg/egq/egqpb";
+
+// Record is a message as stored in a segment log.
+message Record {
+  // publish time in nanoseconds since the unix epoch.
+  int64 ts_ns = 1;
+  // how long after publishing the message becomes deliverable, in nanoseconds.
+  int64 delay_ns = 2;
+  bytes body = 3;
+}
+
+// TopicOptions configures a topic, persisted alongside its logs.
+message TopicOptions {
+  // number of log files each segment window is spread across.
+  uint32 buckets = 1;
+  // how long a delivered message may go unacknowledged before it is delivered again, in nanoseconds.
+  int64 inflight_timeout_ns = 2;
+}
+
+// PublishOptions are the options of a PUB frame.
+message PublishOptions {
+  int64 delay_ns = 1;
+}
+
+// SubscribeOptions are the options of a SUB frame.
+message SubscribeOptions {
+  string channel = 1;
+  // maximum number of unacknowledged messages delivered to the subscription.
+  uint32 max_in_flight = 2;
+}
+
+// Delivery are the options of a MSG frame.
+message Delivery {
+  int64 ts_ns = 1;
+  // number of times the message has been delivered, including this one.
+  uint32 attempts = 2;
+}
+
+// Pending is a message read from the log that has not been acknowledged.
+message Pending {
+  bytes id = 1;
+  // when the message is (re)delivered, in nanoseconds since the unix epoch.
+  int64 at_ns = 2;
+  uint32 attempts = 3;
+  // the message has been delivered and is waiting for acknowledgement.
+  bool inflight = 4;
+}
+
+// ChannelState is the persisted position of a channel within its topic.
+message ChannelState {
+  // window the channel is reading, in milliseconds since the unix epoch. zero before the first window.
+  int64 window_ms = 1;
+  // read offset into each bucket of the window.
+  repeated int64 offsets = 2;
+  repeated Pending pending = 3;
+}
