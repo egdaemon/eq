@@ -2,6 +2,7 @@ package egq
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -31,13 +32,22 @@ func OptionDelay(d time.Duration) Option {
 	}
 }
 
+// pendings are reused to apply options, an option receives a pointer the compiler can't prove
+// doesn't escape, so a fresh pending would be allocated by every publish.
+var pendings = sync.Pool{New: func() any { return new(pending) }}
+
 func newpending(body []byte, options ...Option) pending {
-	p := pending{Message: Message{Body: body}}
+	p := pendings.Get().(*pending)
+	*p = pending{Message: Message{Body: body}}
 	for _, opt := range options {
-		opt(&p)
+		opt(p)
 	}
 
-	return p
+	v := *p
+	// don't retain the body.
+	*p = pending{}
+	pendings.Put(p)
+	return v
 }
 
 // Handler processes messages. a message is acknowledged when HandleMessage returns nil,

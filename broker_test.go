@@ -600,3 +600,22 @@ func TestBrokerSync(t *testing.T) {
 		}
 	})
 }
+
+func TestBrokerPublishAllocations(t *testing.T) {
+	if testing.CoverMode() != "" || raceenabled {
+		t.Skip("instrumentation allocates")
+	}
+
+	ctx := t.Context()
+	b := newbroker(t)
+	require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(SyncNever)))
+	body := make([]byte, 1<<10)
+
+	require.Zero(t, testing.AllocsPerRun(1000, func() {
+		require.NoError(t, b.Publish(ctx, "t", body))
+	}))
+
+	require.Zero(t, testing.AllocsPerRun(1000, func() {
+		require.NoError(t, b.Publish(ctx, "t", body, OptionDelay(time.Second)))
+	}), "with options")
+}

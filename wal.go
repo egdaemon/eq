@@ -124,9 +124,16 @@ func decodemeta(b []byte, r *record) error {
 	return nil
 }
 
+// maxHead is the largest encoded head of a record.
+const maxHead = recordHeader + metaHeader + 2*(1+binary.MaxVarintLen64)
+
 // encodehead encodes everything of the record but its body, which is written immediately after it.
-func encodehead(r record) ([]byte, error) {
-	b := appendmeta(make([]byte, recordHeader+metaHeader, recordHeader+metaHeader+2*(1+binary.MaxVarintLen64)), r)
+// the head is encoded into dst's storage when it is large enough.
+func encodehead(dst []byte, r record) ([]byte, error) {
+	if cap(dst) < maxHead {
+		dst = make([]byte, 0, maxHead)
+	}
+	b := appendmeta(dst[:recordHeader+metaHeader], r)
 	meta := len(b) - recordHeader - metaHeader
 
 	n := metaHeader + meta + len(r.body)
@@ -143,7 +150,7 @@ func encodehead(r record) ([]byte, error) {
 
 // encoderecord into a single buffer.
 func encoderecord(r record) ([]byte, error) {
-	head, err := encodehead(r)
+	head, err := encodehead(nil, r)
 	if err != nil {
 		return nil, err
 	}
@@ -189,12 +196,14 @@ func readrecord(r io.ReaderAt, offset int64) (rec record, size int64, err error)
 	return rec, recordHeader + int64(n), nil
 }
 
-// writerecord at the offset of the log without copying its body, returning its encoded size.
-func writerecord(f *os.File, offset int64, r record) (int64, error) {
-	head, err := encodehead(r)
+// writerecord at the offset of the log without copying its body, returning its encoded size. the
+// record's head is encoded into scratch, which callers reuse between writes.
+func writerecord(f *os.File, offset int64, r record, scratch *[]byte) (int64, error) {
+	head, err := encodehead(*scratch, r)
 	if err != nil {
 		return 0, err
 	}
+	*scratch = head
 
 	return int64(len(head) + len(r.body)), writevat(f, offset, head, r.body)
 }

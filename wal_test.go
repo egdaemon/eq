@@ -90,8 +90,9 @@ func TestRecordLayout(t *testing.T) {
 		defer f.Close()
 
 		r1, r2 := record{ts: 1, body: []byte("first")}, record{ts: 2, delay: 9, body: bytes.Repeat([]byte("x"), 70000)}
-		n1 := testx.MustT(writerecord(f, 0, r1))(t)
-		n2 := testx.MustT(writerecord(f, n1, r2))(t)
+		var scratch []byte
+		n1 := testx.MustT(writerecord(f, 0, r1, &scratch))(t)
+		n2 := testx.MustT(writerecord(f, n1, r2, &scratch))(t)
 		require.Equal(t, n1+n2, testx.MustT(f.Stat())(t).Size())
 
 		got, size, err := readrecord(f, n1)

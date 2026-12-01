@@ -170,6 +170,8 @@ type topic struct {
 	// open logs of the window being written, indexed by bucket.
 	writers []*logwriter
 	readers map[segkey]*os.File
+	// scratch space for encoding the head of each record appended.
+	scratch []byte
 	// changed notifies channels waiting for messages to be appended.
 	changed  signal
 	channels map[string]*channel
@@ -287,7 +289,7 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 	}
 
 	offset := t.size(k)
-	n, err := writerecord(w.f, offset, rec)
+	n, err := writerecord(w.f, offset, rec, &t.scratch)
 	if err != nil {
 		return ID{}, err
 	}
