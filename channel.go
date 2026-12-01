@@ -53,7 +53,7 @@ func (s *schedule) Pop() any {
 }
 
 type peeked struct {
-	rec  *egqpb.Record
+	rec  record
 	size int64
 }
 
@@ -229,12 +229,12 @@ func (c *channel) wake() {
 	c.notify = make(chan struct{})
 }
 
-func (c *channel) message(id ID, rec *egqpb.Record, attempts uint32) Message {
+func (c *channel) message(id ID, rec record, attempts uint32) Message {
 	return Message{
 		ID:       id,
 		Topic:    c.t.name,
-		Ts:       time.Unix(0, rec.TsNs).UTC(),
-		Body:     rec.Body,
+		Ts:       time.Unix(0, rec.ts).UTC(),
+		Body:     rec.body,
 		Attempts: attempts,
 	}
 }
@@ -278,7 +278,7 @@ func (c *channel) next(ctx context.Context, timer *time.Timer) (Message, error) 
 		}
 
 		if ok {
-			e := &entry{id: id, at: time.Unix(0, rec.TsNs+rec.DelayNs)}
+			e := &entry{id: id, at: time.Unix(0, rec.ts+rec.delay)}
 			if e.at.After(now) {
 				c.pending[id] = e
 				heap.Push(&c.queue, e)
@@ -314,7 +314,7 @@ func (c *channel) next(ctx context.Context, timer *time.Timer) (Message, error) 
 
 // advance reads the next record of the log, ok is false when the channel has read everything
 // that has been published. the caller must hold mu.
-func (c *channel) advance() (id ID, rec *egqpb.Record, ok bool, err error) {
+func (c *channel) advance() (id ID, rec record, ok bool, err error) {
 	for {
 		c.sizes = c.t.segment(c.window, c.sizes)
 		sizes := c.sizes
@@ -335,12 +335,12 @@ func (c *channel) advance() (id ID, rec *egqpb.Record, ok bool, err error) {
 			if c.peeked[b] == nil {
 				rec, n, err := c.t.read(segkey{window: c.window, bucket: uint8(b)}, c.offsets[b])
 				if err != nil {
-					return id, nil, false, err
+					return id, record{}, false, err
 				}
 				c.peeked[b] = &peeked{rec: rec, size: n}
 			}
 
-			if best == -1 || c.peeked[b].rec.TsNs < c.peeked[best].rec.TsNs {
+			if best == -1 || c.peeked[b].rec.ts < c.peeked[best].rec.ts {
 				best = b
 			}
 		}
@@ -356,7 +356,7 @@ func (c *channel) advance() (id ID, rec *egqpb.Record, ok bool, err error) {
 
 		next, found := c.t.after(c.window)
 		if !found {
-			return id, nil, false, nil
+			return id, record{}, false, nil
 		}
 
 		// the window is complete now that it has a successor, make sure nothing was appended

@@ -20,8 +20,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Record is a message as stored in a segment log.
-type Record struct {
+// RecordMeta describes a message stored in a segment log. records are laid out as
+// [len u32][crc32c u32][meta_len u16][RecordMeta][body], the body is stored raw after its
+// metadata so it can be written and read without copying.
+type RecordMeta struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
@@ -29,12 +31,11 @@ type Record struct {
 	// publish time in nanoseconds since the unix epoch.
 	TsNs int64 `protobuf:"varint,1,opt,name=ts_ns,json=tsNs,proto3" json:"ts_ns,omitempty"`
 	// how long after publishing the message becomes deliverable, in nanoseconds.
-	DelayNs int64  `protobuf:"varint,2,opt,name=delay_ns,json=delayNs,proto3" json:"delay_ns,omitempty"`
-	Body    []byte `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
+	DelayNs int64 `protobuf:"varint,2,opt,name=delay_ns,json=delayNs,proto3" json:"delay_ns,omitempty"`
 }
 
-func (x *Record) Reset() {
-	*x = Record{}
+func (x *RecordMeta) Reset() {
+	*x = RecordMeta{}
 	if protoimpl.UnsafeEnabled {
 		mi := &file_egq_proto_msgTypes[0]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -42,13 +43,13 @@ func (x *Record) Reset() {
 	}
 }
 
-func (x *Record) String() string {
+func (x *RecordMeta) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Record) ProtoMessage() {}
+func (*RecordMeta) ProtoMessage() {}
 
-func (x *Record) ProtoReflect() protoreflect.Message {
+func (x *RecordMeta) ProtoReflect() protoreflect.Message {
 	mi := &file_egq_proto_msgTypes[0]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -60,30 +61,23 @@ func (x *Record) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Record.ProtoReflect.Descriptor instead.
-func (*Record) Descriptor() ([]byte, []int) {
+// Deprecated: Use RecordMeta.ProtoReflect.Descriptor instead.
+func (*RecordMeta) Descriptor() ([]byte, []int) {
 	return file_egq_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *Record) GetTsNs() int64 {
+func (x *RecordMeta) GetTsNs() int64 {
 	if x != nil {
 		return x.TsNs
 	}
 	return 0
 }
 
-func (x *Record) GetDelayNs() int64 {
+func (x *RecordMeta) GetDelayNs() int64 {
 	if x != nil {
 		return x.DelayNs
 	}
 	return 0
-}
-
-func (x *Record) GetBody() []byte {
-	if x != nil {
-		return x.Body
-	}
-	return nil
 }
 
 // TopicOptions configures a topic, persisted alongside its logs.
@@ -460,11 +454,10 @@ var File_egq_proto protoreflect.FileDescriptor
 
 var file_egq_proto_rawDesc = []byte{
 	0x0a, 0x09, 0x65, 0x67, 0x71, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x12, 0x03, 0x65, 0x67, 0x71,
-	0x22, 0x4c, 0x0a, 0x06, 0x52, 0x65, 0x63, 0x6f, 0x72, 0x64, 0x12, 0x13, 0x0a, 0x05, 0x74, 0x73,
-	0x5f, 0x6e, 0x73, 0x18, 0x01, 0x20, 0x01, 0x28, 0x03, 0x52, 0x04, 0x74, 0x73, 0x4e, 0x73, 0x12,
-	0x19, 0x0a, 0x08, 0x64, 0x65, 0x6c, 0x61, 0x79, 0x5f, 0x6e, 0x73, 0x18, 0x02, 0x20, 0x01, 0x28,
-	0x03, 0x52, 0x07, 0x64, 0x65, 0x6c, 0x61, 0x79, 0x4e, 0x73, 0x12, 0x12, 0x0a, 0x04, 0x62, 0x6f,
-	0x64, 0x79, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0c, 0x52, 0x04, 0x62, 0x6f, 0x64, 0x79, 0x22, 0x77,
+	0x22, 0x3c, 0x0a, 0x0a, 0x52, 0x65, 0x63, 0x6f, 0x72, 0x64, 0x4d, 0x65, 0x74, 0x61, 0x12, 0x13,
+	0x0a, 0x05, 0x74, 0x73, 0x5f, 0x6e, 0x73, 0x18, 0x01, 0x20, 0x01, 0x28, 0x03, 0x52, 0x04, 0x74,
+	0x73, 0x4e, 0x73, 0x12, 0x19, 0x0a, 0x08, 0x64, 0x65, 0x6c, 0x61, 0x79, 0x5f, 0x6e, 0x73, 0x18,
+	0x02, 0x20, 0x01, 0x28, 0x03, 0x52, 0x07, 0x64, 0x65, 0x6c, 0x61, 0x79, 0x4e, 0x73, 0x22, 0x77,
 	0x0a, 0x0c, 0x54, 0x6f, 0x70, 0x69, 0x63, 0x4f, 0x70, 0x74, 0x69, 0x6f, 0x6e, 0x73, 0x12, 0x18,
 	0x0a, 0x07, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x73, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0d, 0x52,
 	0x07, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x73, 0x12, 0x2e, 0x0a, 0x13, 0x69, 0x6e, 0x66, 0x6c,
@@ -517,7 +510,7 @@ func file_egq_proto_rawDescGZIP() []byte {
 
 var file_egq_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_egq_proto_goTypes = []interface{}{
-	(*Record)(nil),           // 0: egq.Record
+	(*RecordMeta)(nil),       // 0: egq.RecordMeta
 	(*TopicOptions)(nil),     // 1: egq.TopicOptions
 	(*PublishOptions)(nil),   // 2: egq.PublishOptions
 	(*SubscribeOptions)(nil), // 3: egq.SubscribeOptions
@@ -541,7 +534,7 @@ func file_egq_proto_init() {
 	}
 	if !protoimpl.UnsafeEnabled {
 		file_egq_proto_msgTypes[0].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*Record); i {
+			switch v := v.(*RecordMeta); i {
 			case 0:
 				return &v.state
 			case 1:

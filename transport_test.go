@@ -139,7 +139,7 @@ func TestTransportPublishReturnsID(t *testing.T) {
 		id := testx.MustT(c.publish(ctx, "t", []byte("x")))(t)
 		require.Equal(t, WindowID(time.Now()), id.Window())
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
-		require.Equal(t, []byte("x"), testx.MustT(tp.readid(id))(t).Body)
+		require.Equal(t, []byte("x"), testx.MustT(tp.readid(id))(t).body)
 	})
 }
 
@@ -373,5 +373,30 @@ func TestTransportSessions(t *testing.T) {
 		_ = testx.MustT(c.roundtrip(ctx, sub))(t)
 		_, err := c.roundtrip(ctx, sub)
 		require.ErrorIs(t, err, ErrInvalid)
+	})
+}
+
+func TestTransportLargeBodies(t *testing.T) {
+	ctx := t.Context()
+
+	eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
+		require.NoError(t, c.Create(ctx, "t"))
+		received := make(chan *Message, 3)
+		sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+		defer sub.Close()
+
+		var expected [][]byte
+		for i, size := range []int{protocol.VectorThreshold - 1, protocol.VectorThreshold, 1 << 20} {
+			body := make([]byte, size)
+			for j := range body {
+				body[j] = byte(i + j)
+			}
+			expected = append(expected, body)
+			require.NoError(t, c.Publish(ctx, "t", body))
+		}
+
+		for _, body := range expected {
+			require.Equal(t, body, testx.Receive(t, received, wait).Body)
+		}
 	})
 }

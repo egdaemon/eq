@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 )
 
 // Opcode identifies the kind of frame.
@@ -418,15 +419,50 @@ type flusher interface {
 	Flush() error
 }
 
-// Write the frame to w, flushing w when it is buffered. callers serialize writes.
-func Write(w io.Writer, f Frame) error {
-	b, err := Encode(f)
-	if err != nil {
-		return err
-	}
+// VectorThreshold is the body size at which Write sends a frame's body as its own buffer instead
+// of copying it into the encoded frame. below it a copy is cheaper than the extra write.
+const VectorThreshold = 4 << 10
 
-	if _, err := w.Write(b); err != nil {
-		return err
+// vectored frames carry a body that can be written without copying it.
+type vectored interface {
+	Frame
+	// vectors of the payload: everything before the body, the body, and everything after it.
+	vectors(prefix []byte) (_ []byte, body []byte, suffix []byte, err error)
+}
+
+func (t Pub) vectors(b []byte) (_ []byte, body []byte, suffix []byte, err error) {
+	b = append(b, t.Topic[:]...)
+	if b, err = appendShort(b, t.Options); err != nil {
+		return nil, nil, nil, err
+	}
+	return binary.BigEndian.AppendUint32(b, uint32(len(t.Body))), t.Body, nil, nil
+}
+
+func (t Msg) vectors(b []byte) (_ []byte, body []byte, suffix []byte, err error) {
+	b = append(b, t.ID[:]...)
+	b = append(b, t.Topic[:]...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(t.Body)))
+	suffix, err = appendShort(nil, t.Options)
+	return b, t.Body, suffix, err
+}
+
+// Write the frame to w, flushing w when it is buffered. callers serialize writes. bodies of
+// VectorThreshold bytes or more are written from the frame without being copied; writers that
+// support vectored io (e.g. net.Conn) receive the frame in a single call.
+func Write(w io.Writer, f Frame) error {
+	if v, ok := f.(vectored); ok && bodylen(f) >= VectorThreshold {
+		if err := writevectored(w, v); err != nil {
+			return err
+		}
+	} else {
+		b, err := Encode(f)
+		if err != nil {
+			return err
+		}
+
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
 	}
 
 	if fl, ok := w.(flusher); ok {
@@ -434,6 +470,44 @@ func Write(w io.Writer, f Frame) error {
 	}
 
 	return nil
+}
+
+func bodylen(f Frame) int {
+	switch f := f.(type) {
+	case *Pub:
+		return len(f.Body)
+	case *Msg:
+		return len(f.Body)
+	default:
+		return 0
+	}
+}
+
+func writevectored(w io.Writer, f vectored) error {
+	prefix, body, suffix, err := f.vectors(make([]byte, HeaderSize, 64))
+	if err != nil {
+		return err
+	}
+
+	if uint64(len(body)) > 0xffffffff {
+		return fmt.Errorf("%w: field of %d bytes exceeds the uint32 limit", ErrTooLarge, len(body))
+	}
+
+	n := uint64(len(prefix) - HeaderSize + len(body) + len(suffix))
+	if n > 0xffffffff {
+		return fmt.Errorf("%w: payload of %d bytes", ErrTooLarge, n)
+	}
+
+	prefix[0] = byte(f.Opcode())
+	binary.BigEndian.PutUint32(prefix[1:HeaderSize], uint32(n))
+
+	bufs := net.Buffers{prefix, body}
+	if len(suffix) > 0 {
+		bufs = append(bufs, suffix)
+	}
+
+	_, err = bufs.WriteTo(w)
+	return err
 }
 
 // Reader reads frames from a stream.

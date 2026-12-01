@@ -147,6 +147,56 @@ func TestMalformed(t *testing.T) {
 	})
 }
 
+// writes records every write so tests can tell how a frame was written.
+type writes struct {
+	bytes.Buffer
+	calls int
+}
+
+func (t *writes) Write(b []byte) (int, error) {
+	t.calls++
+	return t.Buffer.Write(b)
+}
+
+func TestVectored(t *testing.T) {
+	large := bytes.Repeat([]byte("b"), protocol.VectorThreshold)
+	frames := []protocol.Frame{
+		&protocol.Pub{Topic: id(1), Options: []byte{1, 2}, Body: large},
+		&protocol.Msg{ID: id(2), Topic: id(3), Body: large, Options: []byte{4}},
+		&protocol.Msg{ID: id(2), Topic: id(3), Body: large},
+	}
+
+	for _, f := range frames {
+		var w writes
+		require.NoError(t, protocol.Write(&w, f))
+		require.Greater(t, w.calls, 1, "the body is written from the frame")
+
+		expected, err := protocol.Encode(f)
+		require.NoError(t, err)
+		require.Equal(t, expected, w.Bytes(), "vectored frames are encoded identically")
+
+		decoded, err := protocol.NewReader(&w).Read()
+		require.NoError(t, err)
+		require.Equal(t, f.Opcode(), decoded.Opcode())
+	}
+
+	t.Run("small bodies are copied", func(t *testing.T) {
+		var w writes
+		require.NoError(t, protocol.Write(&w, &protocol.Pub{Body: large[:protocol.VectorThreshold-1]}))
+		require.Equal(t, 1, w.calls)
+	})
+
+	t.Run("decoded bodies alias the frame", func(t *testing.T) {
+		b, err := protocol.Encode(&protocol.Pub{Topic: id(1), Body: []byte("body")})
+		require.NoError(t, err)
+		f, err := protocol.Decode(protocol.OpPub, b[protocol.HeaderSize:])
+		require.NoError(t, err)
+		pub := f.(*protocol.Pub)
+		b[len(b)-1] = 'X'
+		require.Equal(t, "bodX", string(pub.Body))
+	})
+}
+
 type flushrecorder struct {
 	bytes.Buffer
 	flushes int

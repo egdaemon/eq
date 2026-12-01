@@ -201,8 +201,8 @@ func TestBrokerDelivery(t *testing.T) {
 		require.Equal(t, WindowID(now), id.Window())
 
 		rec := testx.MustT(tp.readid(id))(t)
-		require.Equal(t, []byte("x"), rec.Body)
-		require.Equal(t, now.UnixNano(), rec.TsNs)
+		require.Equal(t, []byte("x"), rec.body)
+		require.Equal(t, now.UnixNano(), rec.ts)
 
 		received := make(chan *Message, 1)
 		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
@@ -222,7 +222,7 @@ func TestBrokerDelivery(t *testing.T) {
 		a := testx.MustT(tp.append(now, 0, []byte("a")))(t)
 		c := testx.MustT(tp.append(now.Add(-time.Minute), 0, []byte("b")))(t)
 		ra, rc := testx.MustT(tp.readid(a))(t), testx.MustT(tp.readid(c))(t)
-		require.Greater(t, rc.TsNs, ra.TsNs)
+		require.Greater(t, rc.ts, ra.ts)
 		require.GreaterOrEqual(t, c.Window().Compare(a.Window()), 0)
 	})
 

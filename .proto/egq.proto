@@ -4,13 +4,14 @@ package egq;
 
 option go_package = "github.com/egdaemon/eg/egq/egqpb";
 
-// Record is a message as stored in a segment log.
-message Record {
+// RecordMeta describes a message stored in a segment log. records are laid out as
+// [len u32][crc32c u32][meta_len u16][RecordMeta][body], the body is stored raw after its
+// metadata so it can be written and read without copying.
+message RecordMeta {
   // publish time in nanoseconds since the unix epoch.
   int64 ts_ns = 1;
   // how long after publishing the message becomes deliverable, in nanoseconds.
   int64 delay_ns = 2;
-  bytes body = 3;
 }
 
 // TopicOptions configures a topic, persisted alongside its logs.

@@ -273,23 +273,20 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 	ts := max(now.UnixNano(), t.last+1)
 	k := segkey{window: time.Unix(0, ts).Truncate(Window).UnixMilli(), bucket: bucketof(ts, t.options.Buckets)}
 
-	encoded, err := encoderecord(&egqpb.Record{TsNs: ts, DelayNs: int64(delay), Body: body})
-	if err != nil {
-		return ID{}, err
-	}
-
+	rec := record{ts: ts, delay: int64(delay), body: body}
 	w, err := t.writer(k)
 	if err != nil {
 		return ID{}, err
 	}
 
 	offset := t.size(k)
-	if _, err := w.WriteAt(encoded, offset); err != nil {
+	n, err := writerecord(w, offset, rec)
+	if err != nil {
 		return ID{}, err
 	}
 
 	t.last = ts
-	t.setsize(k, offset+int64(len(encoded)))
+	t.setsize(k, offset+n)
 	if t.options.SyncEvery != SyncNever {
 		t.dirty[k] = struct{}{}
 		if t.unsynced++; t.unsynced >= t.options.SyncEvery {
@@ -415,16 +412,16 @@ func (t *topic) after(window int64) (int64, bool) {
 }
 
 // read the record at the offset of the log.
-func (t *topic) read(k segkey, offset int64) (*egqpb.Record, int64, error) {
+func (t *topic) read(k segkey, offset int64) (record, int64, error) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return nil, 0, ErrTopicClosed
+		return record{}, 0, ErrTopicClosed
 	}
 
 	if offset >= t.size(k) {
 		t.mu.Unlock()
-		return nil, 0, fmt.Errorf("%w: offset %d beyond the log %d.%d", ErrNotFound, offset, k.window, k.bucket)
+		return record{}, 0, fmt.Errorf("%w: offset %d beyond the log %d.%d", ErrNotFound, offset, k.window, k.bucket)
 	}
 
 	r, ok := t.readers[k]
@@ -432,7 +429,7 @@ func (t *topic) read(k segkey, offset int64) (*egqpb.Record, int64, error) {
 		var err error
 		if r, err = os.Open(segpath(t.dir, k)); err != nil {
 			t.mu.Unlock()
-			return nil, 0, err
+			return record{}, 0, err
 		}
 		t.readers[k] = r
 	}
@@ -442,7 +439,7 @@ func (t *topic) read(k segkey, offset int64) (*egqpb.Record, int64, error) {
 }
 
 // readid the record of the message.
-func (t *topic) readid(id ID) (*egqpb.Record, error) {
+func (t *topic) readid(id ID) (record, error) {
 	rec, _, err := t.read(segkey{window: id.windowms(), bucket: id.Bucket()}, id.Offset())
 	return rec, err
 }
