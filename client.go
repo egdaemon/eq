@@ -160,7 +160,8 @@ func (t *Client) Replace(ctx context.Context, old, topic string, options ...Topi
 	return err
 }
 
-// Connect the handler to the channel of the topic over a dedicated session, see Consumer.
+// Connect the handler to the channel of the topic over a dedicated session, see Consumer. it returns
+// once the subscription is established, messages are delivered in the background.
 func (t *Client) Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) error {
 	o := newconsumeroptions(options...)
 
@@ -169,12 +170,10 @@ func (t *Client) Connect(ctx context.Context, topic, channel string, handler Han
 		return err
 	}
 
-	// the session ends with the context.
+	// the session ends with the context, or when setup fails.
 	var once sync.Once
 	closeconn := func() { once.Do(func() { conn.Close() }) }
-	defer closeconn()
 	stop := context.AfterFunc(ctx, closeconn)
-	defer stop()
 
 	r := protocol.NewReader(conn)
 	resp, err := exchange(conn, r, &protocol.Sub{
@@ -182,16 +181,27 @@ func (t *Client) Connect(ctx context.Context, topic, channel string, handler Han
 		Options: marshal(&eqpb.SubscribeOptions{Channel: channel, MaxInFlight: o.maxInFlight}),
 	})
 	if ctx.Err() != nil {
+		stop()
+		closeconn()
 		return nil
 	}
 	if err == nil {
 		_, err = response(resp)
 	}
 	if err != nil {
+		stop()
+		closeconn()
 		return err
 	}
 
-	return receive(ctx, conn, r, topic, handler, o.maxInFlight)
+	go func() {
+		defer closeconn()
+		defer stop()
+		// failures after setup have no caller to report to, the subscription simply ends.
+		_ = receive(ctx, conn, r, topic, handler, o.maxInFlight)
+	}()
+
+	return nil
 }
 
 // receive messages from the subscribed session and handle them, acknowledging the ones that succeed.

@@ -60,7 +60,7 @@ func main() {
 		return b.Serve(ctx, l)
 	})
 
-	// consume in process until ctx is done, the broker itself is a Consumer.
+	// consume in process in the background until ctx is done, the broker itself is a Consumer.
 	g.Go(func() error {
 		return b.Connect(ctx, "jobs", "workers", eq.HandlerFunc(func(ctx context.Context, m *eq.Message) error {
 			fmt.Printf("job %s attempt %d: %s\n", m.ID, m.Attempts, m.Body)
@@ -105,14 +105,14 @@ func main() {
 |---|---|
 | `Publisher` | `Publish(ctx, topic, []byte, ...Option)`: publishes without copying the body. |
 | `PublisherFrom` | `PublishFrom(ctx, topic, io.Reader, ...Option)`: reads the body into a pooled buffer. |
-| `Consumer` | `Connect(ctx, topic, channel, Handler, ...ConsumerOption)`: blocks until ctx is done. |
+| `Consumer` | `Connect(ctx, topic, channel, Handler, ...ConsumerOption)` subscribes and returns, delivering in the background until ctx is done. |
 | `Admin` | `Create`, `Delete` and `Replace` topics. |
 
-`Connect` returns setup errors (an unknown topic, a rejected subscription) immediately. Otherwise it
-delivers messages until its context is done, waits for in-progress handlers and returns nil. If the
-subscription fails first, because the topic was deleted or replaced or the session was lost, it
-returns that error. A new channel starts from the topic's oldest message, so starting `Connect` in a
-goroutine never misses earlier messages.
+`Connect` returns setup errors (an unknown topic, a rejected subscription) immediately, otherwise it
+returns nil and delivers messages in the background until its context is done. A subscription that
+fails afterwards, because the topic was deleted or replaced or the session was lost, ends without
+reporting. A new channel starts from the topic's oldest message, so messages published before
+`Connect` aren't missed.
 
 ### Transports
 

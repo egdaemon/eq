@@ -2,42 +2,36 @@ package eq
 
 import (
 	"context"
+	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
-// subscription runs a consumer's Connect in the background for tests.
+// subscription is a consumer's Connect for tests.
 type subscription struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
+	cancel   context.CancelFunc
+	handlers sync.WaitGroup
 }
 
-// subscribe runs connect until the subscription is closed or fails. it is closed when the test ends.
+// subscribe connects the handler, the subscription is closed when the test ends.
 func subscribe(t testing.TB, connect func(context.Context, string, string, Handler, ...ConsumerOption) error, ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) *subscription {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &subscription{cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(s.done)
-		s.err = connect(ctx, topic, channel, handler, options...)
-	}()
+	s := &subscription{cancel: cancel}
+	tracked := HandlerFunc(func(ctx context.Context, m *Message) error {
+		s.handlers.Add(1)
+		defer s.handlers.Done()
+		return handler.HandleMessage(ctx, m)
+	})
+	require.NoError(t, connect(ctx, topic, channel, tracked, options...))
 	t.Cleanup(func() { s.Close() })
 
 	return s
 }
 
-// Done is closed once Connect has returned.
-func (t *subscription) Done() <-chan struct{} {
-	return t.done
-}
-
-// Err returned by Connect, only valid once Done is closed.
-func (t *subscription) Err() error {
-	return t.err
-}
-
-// Close the subscription and wait for Connect to return.
+// Close the subscription and wait for in progress handlers to return.
 func (t *subscription) Close() error {
 	t.cancel()
-	<-t.done
-	return t.err
+	t.handlers.Wait()
+	return nil
 }

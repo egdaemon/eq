@@ -272,8 +272,8 @@ func (b *Broker) channel(id [16]byte, name string) (*channel, error) {
 	return t.channel(name)
 }
 
-// Connect the handler to the channel of the topic and deliver messages to it until the context is
-// done, see Consumer.
+// Connect the handler to the channel of the topic and deliver messages to it in the background
+// until the context is done or the broker is closed, see Consumer.
 func (b *Broker) Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) error {
 	c, err := b.channel(TopicID(topic), channel)
 	if err != nil {
@@ -281,7 +281,24 @@ func (b *Broker) Connect(ctx context.Context, topic, channel string, handler Han
 	}
 
 	o := newconsumeroptions(options...)
-	return consume(ctx, c, handler, o.maxInFlight)
+
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.closed {
+		return ErrTopicClosed
+	}
+
+	// the subscription ends with the broker as well as the caller's context.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(b.ctx, cancel)
+	b.sessions.Go(func() {
+		defer cancel()
+		defer stop()
+		// failures after setup have no caller to report to, the subscription simply ends.
+		_ = consume(ctx, c, handler, o.maxInFlight)
+	})
+
+	return nil
 }
 
 // consume messages from the channel with the handler until the context is done.

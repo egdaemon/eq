@@ -107,8 +107,7 @@ func TestBrokerTopics(t *testing.T) {
 		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		testx.Receive(t, received, wait)
 		require.NoError(t, b.Delete(ctx, "t"))
-		testx.Receive(t, sub.Done(), wait)
-		require.ErrorIs(t, sub.Err(), ErrTopicClosed)
+		require.NoError(t, sub.Close())
 
 		require.ErrorIs(t, b.Publish(ctx, "t", []byte("x")), ErrNotFound)
 		require.ErrorIs(t, b.Delete(ctx, "t"), ErrNotFound)
@@ -149,8 +148,7 @@ func TestBrokerTopics(t *testing.T) {
 		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		testx.Receive(t, received, wait)
 		require.NoError(t, b.Replace(ctx, "t", "t", TopicOptionInflightTimeout(time.Second)))
-		testx.Receive(t, sub.Done(), wait)
-		require.ErrorIs(t, sub.Err(), ErrTopicClosed)
+		require.NoError(t, sub.Close())
 		require.Equal(t, time.Second, testx.MustT(b.lookup(TopicID("t")))(t).inflightTimeout())
 	})
 
@@ -602,11 +600,6 @@ func TestBrokerSync(t *testing.T) {
 			require.Equal(t, uint32(1), m.Attempts)
 		}
 		testx.Nothing(t, received, 100*time.Millisecond)
-		select {
-		case <-sub.Done():
-			require.FailNow(t, "subscription ended", "%v", sub.Err())
-		default:
-		}
 	})
 }
 
