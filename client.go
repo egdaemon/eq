@@ -29,14 +29,14 @@ type Client struct {
 }
 
 var (
-	_ Publisher      = (*Client)(nil)
-	_ BytesPublisher = (*Client)(nil)
-	_ Consumer       = (*Client)(nil)
-	_ Admin          = (*Client)(nil)
-	_ Publisher      = (*Broker)(nil)
-	_ BytesPublisher = (*Broker)(nil)
-	_ Consumer       = (*Broker)(nil)
-	_ Admin          = (*Broker)(nil)
+	_ Publisher     = (*Client)(nil)
+	_ PublisherFrom = (*Client)(nil)
+	_ Consumer      = (*Client)(nil)
+	_ Admin         = (*Client)(nil)
+	_ Publisher     = (*Broker)(nil)
+	_ PublisherFrom = (*Broker)(nil)
+	_ Consumer      = (*Broker)(nil)
+	_ Admin         = (*Broker)(nil)
 )
 
 // NewClient of the broker reached through the dialer.
@@ -108,19 +108,19 @@ func response(f protocol.Frame) (*protocol.OK, error) {
 	}
 }
 
-// Publish the message read from body to the topic, see Broker.Publish.
-func (t *Client) Publish(ctx context.Context, topic string, body io.Reader, options ...Option) error {
+// PublishFrom publishes the message read from body to the topic, see Broker.PublishFrom.
+func (t *Client) PublishFrom(ctx context.Context, topic string, body io.Reader, options ...Option) error {
 	buf, err := readbody(body)
 	if err != nil {
 		return err
 	}
 	defer release(buf)
 
-	return t.PublishBytes(ctx, topic, *buf, options...)
+	return t.Publish(ctx, topic, *buf, options...)
 }
 
-// PublishBytes publishes body to the topic without copying it, body may be reused once it returns.
-func (t *Client) PublishBytes(ctx context.Context, topic string, body []byte, options ...Option) error {
+// Publish the message to the topic without copying its body, see Broker.Publish.
+func (t *Client) Publish(ctx context.Context, topic string, body []byte, options ...Option) error {
 	_, err := t.publish(ctx, topic, body, options...)
 	return err
 }

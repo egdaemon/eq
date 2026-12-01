@@ -18,14 +18,14 @@ var benchsizes = []int{64, 1 << 10, 16 << 10}
 func benchtransports() []struct {
 	name   string
 	client func(testing.TB, *Broker) interface {
+		PublisherFrom
 		Publisher
-		BytesPublisher
 		Consumer
 	}
 } {
 	type pubsub = interface {
+		PublisherFrom
 		Publisher
-		BytesPublisher
 		Consumer
 	}
 
@@ -70,7 +70,7 @@ func BenchmarkPublishSync(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := broker.PublishBytes(ctx, "t", body); err != nil {
+				if err := broker.Publish(ctx, "t", body); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -92,7 +92,7 @@ func BenchmarkPublish(b *testing.B) {
 				b.SetBytes(int64(size))
 				b.ReportAllocs()
 				for b.Loop() {
-					if err := c.PublishBytes(ctx, "t", body); err != nil {
+					if err := c.Publish(ctx, "t", body); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -107,7 +107,7 @@ func seed(b *testing.B, broker *Broker, topic string, body []byte, n int) {
 	b.Helper()
 	require.NoError(b, broker.Create(b.Context(), topic, TopicOptionSyncEvery(SyncNever)))
 	for range n {
-		require.NoError(b, broker.PublishBytes(b.Context(), topic, body))
+		require.NoError(b, broker.Publish(b.Context(), topic, body))
 	}
 }
 
@@ -127,7 +127,7 @@ func BenchmarkPublishReader(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
 					r.Reset(body)
-					if err := c.Publish(ctx, "t", r); err != nil {
+					if err := c.PublishFrom(ctx, "t", r); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -186,7 +186,7 @@ func BenchmarkRoundTrip(b *testing.B) {
 			body := make([]byte, 1<<10)
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := c.PublishBytes(ctx, "t", body); err != nil {
+				if err := c.Publish(ctx, "t", body); err != nil {
 					b.Fatal(err)
 				}
 				<-received

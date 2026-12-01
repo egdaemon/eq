@@ -67,14 +67,14 @@ func (t HandlerFunc) HandleMessage(ctx context.Context, m *Message) error {
 
 // Publisher publishes messages to topics.
 type Publisher interface {
-	// Publish the message read from body, up to MaxBody bytes.
-	Publish(ctx context.Context, topic string, body io.Reader, options ...Option) error
+	// Publish the message to the topic without copying its body, body may be reused once it returns.
+	Publish(ctx context.Context, topic string, body []byte, options ...Option) error
 }
 
-// BytesPublisher publishes messages to topics without copying their bodies.
-type BytesPublisher interface {
-	// PublishBytes publishes body without copying it, body may be reused once it returns.
-	PublishBytes(ctx context.Context, topic string, body []byte, options ...Option) error
+// PublisherFrom publishes messages read from an io.Reader to topics.
+type PublisherFrom interface {
+	// PublishFrom publishes the message read from body, up to MaxBody bytes.
+	PublishFrom(ctx context.Context, topic string, body io.Reader, options ...Option) error
 }
 
 // MaxBody is the largest message body that can be published.
