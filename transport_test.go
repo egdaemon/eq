@@ -114,7 +114,7 @@ func TestTransportAdmin(t *testing.T) {
 	ctx := t.Context()
 
 	eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
-		require.ErrorIs(t, c.PublishFrom(ctx, "t", []byte("x")), ErrNotFound)
+		require.ErrorIs(t, c.PublishBytes(ctx, "t", []byte("x")), ErrNotFound)
 		require.NoError(t, c.Create(ctx, "t", TopicOptionBuckets(2), TopicOptionInflightTimeout(time.Minute), TopicOptionSyncEvery(10)))
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
 		require.Equal(t, uint32(2), tp.options.Buckets)
@@ -122,13 +122,13 @@ func TestTransportAdmin(t *testing.T) {
 		require.Equal(t, time.Minute, tp.inflightTimeout())
 
 		require.ErrorIs(t, c.Create(ctx, "", TopicOptionBuckets(2)), ErrInvalid)
-		require.NoError(t, c.PublishFrom(ctx, "t", []byte("x")))
+		require.NoError(t, c.PublishBytes(ctx, "t", []byte("x")))
 
 		require.NoError(t, c.Create(ctx, "u"))
 		require.ErrorIs(t, c.Replace(ctx, "t", "u"), ErrExists)
 		require.NoError(t, c.Replace(ctx, "t", "v", TopicOptionBuckets(3)))
-		require.ErrorIs(t, c.PublishFrom(ctx, "t", []byte("x")), ErrNotFound)
-		require.NoError(t, c.PublishFrom(ctx, "v", []byte("x")))
+		require.ErrorIs(t, c.PublishBytes(ctx, "t", []byte("x")), ErrNotFound)
+		require.NoError(t, c.PublishBytes(ctx, "v", []byte("x")))
 
 		require.NoError(t, c.Delete(ctx, "v"))
 		require.ErrorIs(t, c.Delete(ctx, "v"), ErrNotFound)
@@ -155,7 +155,7 @@ func TestTransportDelivery(t *testing.T) {
 			require.NoError(t, c.Create(ctx, "t", TopicOptionBuckets(4)))
 			expected := sequence("m", 50)
 			for _, body := range expected[:25] {
-				require.NoError(t, c.PublishFrom(ctx, "t", []byte(body)))
+				require.NoError(t, c.PublishBytes(ctx, "t", []byte(body)))
 			}
 
 			received := make(chan *Message, len(expected))
@@ -163,7 +163,7 @@ func TestTransportDelivery(t *testing.T) {
 			defer sub.Close()
 
 			for _, body := range expected[25:] {
-				require.NoError(t, c.PublishFrom(ctx, "t", []byte(body)))
+				require.NoError(t, c.PublishBytes(ctx, "t", []byte(body)))
 			}
 
 			require.Equal(t, expected, bodies(t, received, len(expected)))
@@ -198,7 +198,7 @@ func TestTransportDelivery(t *testing.T) {
 	t.Run("failed messages are delivered again", func(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 			require.NoError(t, c.Create(ctx, "t", TopicOptionInflightTimeout(100*time.Millisecond)))
-			require.NoError(t, c.PublishFrom(ctx, "t", []byte("x")))
+			require.NoError(t, c.PublishBytes(ctx, "t", []byte("x")))
 
 			attempts := make(chan *Message, 5)
 			sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
@@ -224,8 +224,8 @@ func TestTransportDelivery(t *testing.T) {
 			defer sub.Close()
 
 			published := time.Now()
-			require.NoError(t, c.PublishFrom(ctx, "t", []byte("delayed"), OptionDelay(200*time.Millisecond)))
-			require.NoError(t, c.PublishFrom(ctx, "t", []byte("now")))
+			require.NoError(t, c.PublishBytes(ctx, "t", []byte("delayed"), OptionDelay(200*time.Millisecond)))
+			require.NoError(t, c.PublishBytes(ctx, "t", []byte("now")))
 			require.Equal(t, []string{"now", "delayed"}, bodies(t, received, 2))
 			require.GreaterOrEqual(t, time.Since(published), 200*time.Millisecond)
 		})
@@ -234,7 +234,7 @@ func TestTransportDelivery(t *testing.T) {
 	t.Run("unacknowledged messages go to another subscriber when a subscription closes", func(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 			require.NoError(t, c.Create(ctx, "t", TopicOptionInflightTimeout(time.Hour)))
-			require.NoError(t, c.PublishFrom(ctx, "t", []byte("x")))
+			require.NoError(t, c.PublishBytes(ctx, "t", []byte("x")))
 
 			held := make(chan *Message, 1)
 			sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
@@ -258,7 +258,7 @@ func TestTransportDelivery(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 			require.NoError(t, c.Create(ctx, "t"))
 			for _, body := range sequence("m", 10) {
-				require.NoError(t, c.PublishFrom(ctx, "t", []byte(body)))
+				require.NoError(t, c.PublishBytes(ctx, "t", []byte(body)))
 			}
 
 			release := make(chan struct{})
@@ -301,7 +301,7 @@ func TestTransportDelivery(t *testing.T) {
 			for i := range 4 {
 				wg.Go(func() {
 					for _, body := range sequence(string(rune('a'+i)), 25) {
-						require.NoError(t, c.PublishFrom(ctx, "t", []byte(body)))
+						require.NoError(t, c.PublishBytes(ctx, "t", []byte(body)))
 					}
 				})
 			}
@@ -325,8 +325,8 @@ func TestTransportSessions(t *testing.T) {
 
 			cancelled, cancel := context.WithCancel(ctx)
 			cancel()
-			require.ErrorIs(t, c.PublishFrom(cancelled, "t", []byte("x")), context.Canceled)
-			require.NoError(t, c.PublishFrom(ctx, "t", []byte("y")))
+			require.ErrorIs(t, c.PublishBytes(cancelled, "t", []byte("x")), context.Canceled)
+			require.NoError(t, c.PublishBytes(ctx, "t", []byte("y")))
 		})
 	})
 
@@ -337,8 +337,8 @@ func TestTransportSessions(t *testing.T) {
 			require.NoError(t, c.conn.Close())
 			c.mu.Unlock()
 
-			require.Error(t, c.PublishFrom(ctx, "t", []byte("x")))
-			require.NoError(t, c.PublishFrom(ctx, "t", []byte("y")))
+			require.Error(t, c.PublishBytes(ctx, "t", []byte("x")))
+			require.NoError(t, c.PublishBytes(ctx, "t", []byte("y")))
 		})
 	})
 
@@ -396,7 +396,7 @@ func TestTransportLargeBodies(t *testing.T) {
 				body[j] = byte(i + j)
 			}
 			expected = append(expected, body)
-			require.NoError(t, c.PublishFrom(ctx, "t", body))
+			require.NoError(t, c.PublishBytes(ctx, "t", body))
 		}
 
 		for _, body := range expected {

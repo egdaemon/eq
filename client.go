@@ -114,11 +114,11 @@ func (t *Client) Publish(ctx context.Context, topic string, body io.Reader, opti
 	}
 	defer release(buf)
 
-	return t.PublishFrom(ctx, topic, *buf, options...)
+	return t.PublishBytes(ctx, topic, *buf, options...)
 }
 
-// PublishFrom publishes body to the topic without copying it, body may be reused once it returns.
-func (t *Client) PublishFrom(ctx context.Context, topic string, body []byte, options ...Option) error {
+// PublishBytes publishes body to the topic without copying it, body may be reused once it returns.
+func (t *Client) PublishBytes(ctx context.Context, topic string, body []byte, options ...Option) error {
 	_, err := t.publish(ctx, topic, body, options...)
 	return err
 }

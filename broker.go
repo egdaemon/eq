@@ -243,11 +243,11 @@ func (b *Broker) Publish(ctx context.Context, topic string, body io.Reader, opti
 	}
 	defer release(buf)
 
-	return b.PublishFrom(ctx, topic, *buf, options...)
+	return b.PublishBytes(ctx, topic, *buf, options...)
 }
 
-// PublishFrom publishes body to the topic without copying it, body may be reused once it returns.
-func (b *Broker) PublishFrom(ctx context.Context, topic string, body []byte, options ...Option) error {
+// PublishBytes publishes body to the topic without copying it, body may be reused once it returns.
+func (b *Broker) PublishBytes(ctx context.Context, topic string, body []byte, options ...Option) error {
 	_, err := b.publish(TopicID(topic), newpending(body, options...))
 	return err
 }
