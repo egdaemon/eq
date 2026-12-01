@@ -2,6 +2,8 @@ package egq
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -65,7 +67,64 @@ func (t HandlerFunc) HandleMessage(ctx context.Context, m *Message) error {
 
 // Publisher publishes messages to topics.
 type Publisher interface {
-	Publish(ctx context.Context, topic string, body []byte, options ...Option) error
+	// Publish the message read from body, up to MaxBody bytes.
+	Publish(ctx context.Context, topic string, body io.Reader, options ...Option) error
+	// PublishFrom publishes body without copying it, body may be reused once it returns.
+	PublishFrom(ctx context.Context, topic string, body []byte, options ...Option) error
+}
+
+// MaxBody is the largest message body that can be published.
+const MaxBody = MaxRecord - maxHead + recordHeader
+
+// bodies are pooled buffers messages are read into, see readbody.
+var bodypool = sync.Pool{New: func() any { return new([]byte) }}
+
+// maxPooledBody is the largest buffer returned to the pool, larger ones are left to the
+// garbage collector so a single large message doesn't pin its memory.
+const maxPooledBody = 1 << 20
+
+// readbody reads the message from r into a pooled buffer, the caller must release the buffer
+// once the body has been published.
+func readbody(r io.Reader) (buf *[]byte, err error) {
+	buf = bodypool.Get().(*[]byte)
+	b := (*buf)[:0]
+	if l, ok := r.(interface{ Len() int }); ok && cap(b) < l.Len() {
+		b = make([]byte, 0, min(l.Len(), MaxBody+1))
+	}
+
+	for {
+		if len(b) > MaxBody {
+			*buf = b
+			release(buf)
+			return nil, fmt.Errorf("%w: message body exceeds %d bytes", ErrInvalid, MaxBody)
+		}
+
+		if len(b) == cap(b) {
+			b = append(b, 0)[:len(b)]
+		}
+
+		n, err := r.Read(b[len(b):cap(b)])
+		b = b[:len(b)+n]
+		if err == io.EOF {
+			*buf = b
+			return buf, nil
+		}
+		if err != nil {
+			*buf = b
+			release(buf)
+			return nil, err
+		}
+	}
+}
+
+// release the buffer read by readbody back to the pool.
+func release(buf *[]byte) {
+	if cap(*buf) > maxPooledBody {
+		return
+	}
+
+	*buf = (*buf)[:0]
+	bodypool.Put(buf)
 }
 
 // Consumer subscribes handlers to the channels of topics.

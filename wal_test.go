@@ -152,8 +152,8 @@ func TestTopicRecovery(t *testing.T) {
 
 	b := testx.MustT(New(root))(t)
 	require.NoError(t, b.Create(ctx, "t", TopicOptionBuckets(1)))
-	require.NoError(t, b.Publish(ctx, "t", []byte("1")))
-	require.NoError(t, b.Publish(ctx, "t", []byte("2")))
+	require.NoError(t, b.PublishFrom(ctx, "t", []byte("1")))
+	require.NoError(t, b.PublishFrom(ctx, "t", []byte("2")))
 	tp := testx.MustT(b.lookup(TopicID("t")))(t)
 	head, _ := tp.head()
 	path := segpath(tp.dir, segkey{window: head})
@@ -166,7 +166,7 @@ func TestTopicRecovery(t *testing.T) {
 
 	b = testx.MustT(New(root))(t)
 	defer b.Close()
-	require.NoError(t, b.Publish(ctx, "t", []byte("3")))
+	require.NoError(t, b.PublishFrom(ctx, "t", []byte("3")))
 
 	received := make(chan *Message, 10)
 	sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)

@@ -106,8 +106,19 @@ func response(f protocol.Frame) (*protocol.OK, error) {
 	}
 }
 
-// Publish the message to the topic. it is durable once Publish returns.
-func (t *Client) Publish(ctx context.Context, topic string, body []byte, options ...Option) error {
+// Publish the message read from body to the topic, see Broker.Publish.
+func (t *Client) Publish(ctx context.Context, topic string, body io.Reader, options ...Option) error {
+	buf, err := readbody(body)
+	if err != nil {
+		return err
+	}
+	defer release(buf)
+
+	return t.PublishFrom(ctx, topic, *buf, options...)
+}
+
+// PublishFrom publishes body to the topic without copying it, body may be reused once it returns.
+func (t *Client) PublishFrom(ctx context.Context, topic string, body []byte, options ...Option) error {
 	_, err := t.publish(ctx, topic, body, options...)
 	return err
 }

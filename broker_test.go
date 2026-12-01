@@ -1,12 +1,16 @@
 package egq
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/egdaemon/eg/egq/internal/testx"
@@ -51,7 +55,7 @@ func TestBrokerTopics(t *testing.T) {
 
 	t.Run("publishing to a missing topic fails", func(t *testing.T) {
 		b := newbroker(t)
-		require.ErrorIs(t, b.Publish(ctx, "missing", []byte("x")), ErrNotFound)
+		require.ErrorIs(t, b.PublishFrom(ctx, "missing", []byte("x")), ErrNotFound)
 	})
 
 	t.Run("connecting to a missing topic fails", func(t *testing.T) {
@@ -96,7 +100,7 @@ func TestBrokerTopics(t *testing.T) {
 	t.Run("delete removes the topic and ends its subscriptions", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
-		require.NoError(t, b.Publish(ctx, "t", []byte("x")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("x")))
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
 
 		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error { return nil })))(t)
@@ -104,7 +108,7 @@ func TestBrokerTopics(t *testing.T) {
 		testx.Receive(t, sub.Done(), wait)
 		require.ErrorIs(t, sub.Err(), ErrTopicClosed)
 
-		require.ErrorIs(t, b.Publish(ctx, "t", []byte("x")), ErrNotFound)
+		require.ErrorIs(t, b.PublishFrom(ctx, "t", []byte("x")), ErrNotFound)
 		require.ErrorIs(t, b.Delete(ctx, "t"), ErrNotFound)
 		_, err := os.Stat(tp.dir)
 		require.ErrorIs(t, err, os.ErrNotExist)
@@ -113,21 +117,21 @@ func TestBrokerTopics(t *testing.T) {
 	t.Run("replace renames the topic keeping its messages and channels", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "old"))
-		require.NoError(t, b.Publish(ctx, "old", []byte("1")))
-		require.NoError(t, b.Publish(ctx, "old", []byte("2")))
+		require.NoError(t, b.PublishFrom(ctx, "old", []byte("1")))
+		require.NoError(t, b.PublishFrom(ctx, "old", []byte("2")))
 
 		received := make(chan *Message, 10)
 		sub := testx.MustT(b.Connect(ctx, "old", "c", collect(received)))(t)
 		require.Equal(t, []string{"1"}, bodies(t, received, 1))
 		require.Equal(t, []string{"2"}, bodies(t, received, 1))
-		require.NoError(t, b.Publish(ctx, "old", []byte("3")))
+		require.NoError(t, b.PublishFrom(ctx, "old", []byte("3")))
 		require.Equal(t, []string{"3"}, bodies(t, received, 1))
 		require.NoError(t, sub.Close())
 
-		require.NoError(t, b.Publish(ctx, "old", []byte("4")))
+		require.NoError(t, b.PublishFrom(ctx, "old", []byte("4")))
 		require.NoError(t, b.Replace(ctx, "old", "new", TopicOptionBuckets(2)))
-		require.ErrorIs(t, b.Publish(ctx, "old", []byte("x")), ErrNotFound)
-		require.NoError(t, b.Publish(ctx, "new", []byte("5")))
+		require.ErrorIs(t, b.PublishFrom(ctx, "old", []byte("x")), ErrNotFound)
+		require.NoError(t, b.PublishFrom(ctx, "new", []byte("5")))
 
 		sub = testx.MustT(b.Connect(ctx, "new", "c", collect(received)))(t)
 		defer sub.Close()
@@ -151,7 +155,7 @@ func TestBrokerTopics(t *testing.T) {
 		require.NoError(t, b.Create(ctx, "b"))
 		require.ErrorIs(t, b.Replace(ctx, "a", "b"), ErrExists)
 		require.ErrorIs(t, b.Replace(ctx, "missing", "c"), ErrNotFound)
-		require.NoError(t, b.Publish(ctx, "a", []byte("x")))
+		require.NoError(t, b.PublishFrom(ctx, "a", []byte("x")))
 	})
 }
 
@@ -163,7 +167,7 @@ func TestBrokerDelivery(t *testing.T) {
 		require.NoError(t, b.Create(ctx, "t", TopicOptionBuckets(8)))
 		expected := sequence("m", 100)
 		for _, body := range expected {
-			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, "t", []byte(body)))
 		}
 
 		received := make(chan *Message, len(expected))
@@ -231,7 +235,7 @@ func TestBrokerDelivery(t *testing.T) {
 		require.NoError(t, b.Create(ctx, "t"))
 		expected := sequence("m", 10)
 		for _, body := range expected {
-			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, "t", []byte(body)))
 		}
 
 		c1, c2 := make(chan *Message, 10), make(chan *Message, 10)
@@ -258,7 +262,7 @@ func TestBrokerDelivery(t *testing.T) {
 		for _, body := range []string{"first", "second"} {
 			// let every subscription go idle before publishing.
 			time.Sleep(20 * time.Millisecond)
-			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, "t", []byte(body)))
 			for range channels {
 				require.Equal(t, body, string(testx.Receive(t, received, wait).Body))
 			}
@@ -278,7 +282,7 @@ func TestBrokerDelivery(t *testing.T) {
 
 		expected := sequence("m", 50)
 		for _, body := range expected {
-			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, "t", []byte(body)))
 		}
 
 		require.ElementsMatch(t, expected, bodies(t, received, len(expected)))
@@ -293,14 +297,14 @@ func TestBrokerDelivery(t *testing.T) {
 		defer sub.Close()
 
 		testx.Nothing(t, received, 50*time.Millisecond)
-		require.NoError(t, b.Publish(ctx, "t", []byte("late")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("late")))
 		require.Equal(t, "late", string(testx.Receive(t, received, wait).Body))
 	})
 
 	t.Run("failed messages are delivered again after the inflight timeout", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t", TopicOptionInflightTimeout(100*time.Millisecond)))
-		require.NoError(t, b.Publish(ctx, "t", []byte("x")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("x")))
 
 		attempts := make(chan *Message, 10)
 		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
@@ -330,8 +334,8 @@ func TestBrokerDelivery(t *testing.T) {
 		defer sub.Close()
 
 		published := time.Now()
-		require.NoError(t, b.Publish(ctx, "t", []byte("delayed"), OptionDelay(300*time.Millisecond)))
-		require.NoError(t, b.Publish(ctx, "t", []byte("now")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("delayed"), OptionDelay(300*time.Millisecond)))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("now")))
 
 		require.Equal(t, "now", string(testx.Receive(t, received, wait).Body))
 		require.Equal(t, "delayed", string(testx.Receive(t, received, wait).Body))
@@ -342,7 +346,7 @@ func TestBrokerDelivery(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
 		for _, body := range sequence("m", 20) {
-			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, "t", []byte(body)))
 		}
 
 		var (
@@ -374,7 +378,7 @@ func TestBrokerDelivery(t *testing.T) {
 	t.Run("acknowledged messages are not delivered again", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t", TopicOptionInflightTimeout(50*time.Millisecond)))
-		require.NoError(t, b.Publish(ctx, "t", []byte("x")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("x")))
 		received := make(chan *Message, 2)
 		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
 		defer sub.Close()
@@ -394,7 +398,7 @@ func TestBrokerRestart(t *testing.T) {
 		b := testx.MustT(New(root))(t)
 		require.NoError(t, b.Create(ctx, "t"))
 		for _, body := range sequence("m", 5) {
-			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, "t", []byte(body)))
 		}
 
 		received := make(chan *Message, 5)
@@ -405,7 +409,7 @@ func TestBrokerRestart(t *testing.T) {
 
 		b = testx.MustT(New(root))(t)
 		defer b.Close()
-		require.NoError(t, b.Publish(ctx, "t", []byte("after")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("after")))
 		sub = testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
 		defer sub.Close()
 		require.Equal(t, "after", string(testx.Receive(t, received, wait).Body))
@@ -416,9 +420,9 @@ func TestBrokerRestart(t *testing.T) {
 		root := t.TempDir()
 		b := testx.MustT(New(root))(t)
 		require.NoError(t, b.Create(ctx, "t", TopicOptionInflightTimeout(time.Hour)))
-		require.NoError(t, b.Publish(ctx, "t", []byte("acked")))
-		require.NoError(t, b.Publish(ctx, "t", []byte("unacked")))
-		require.NoError(t, b.Publish(ctx, "t", []byte("delayed"), OptionDelay(200*time.Millisecond)))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("acked")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("unacked")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("delayed"), OptionDelay(200*time.Millisecond)))
 
 		received := make(chan *Message, 5)
 		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
@@ -459,7 +463,7 @@ func TestBrokerSync(t *testing.T) {
 
 	publish := func(t *testing.T, b *Broker, name string, n int) {
 		for _, body := range sequence("m", n) {
-			require.NoError(t, b.Publish(ctx, name, []byte(body)))
+			require.NoError(t, b.PublishFrom(ctx, name, []byte(body)))
 		}
 	}
 
@@ -583,7 +587,7 @@ func TestBrokerSync(t *testing.T) {
 		after1 := testx.MustT(b.lookup(TopicID("t")))(t)
 		id1 := testx.MustT(after1.append(time.Now(), 0, []byte("after-1")))(t)
 		require.Equal(t, keep, id1.Offset(), "new messages are written where the recovered log ends")
-		require.NoError(t, b.Publish(ctx, "t", []byte("after-2")))
+		require.NoError(t, b.PublishFrom(ctx, "t", []byte("after-2")))
 
 		sub = testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
 		defer sub.Close()
@@ -612,10 +616,96 @@ func TestBrokerPublishAllocations(t *testing.T) {
 	body := make([]byte, 1<<10)
 
 	require.Zero(t, testing.AllocsPerRun(1000, func() {
-		require.NoError(t, b.Publish(ctx, "t", body))
+		require.NoError(t, b.PublishFrom(ctx, "t", body))
 	}))
 
 	require.Zero(t, testing.AllocsPerRun(1000, func() {
-		require.NoError(t, b.Publish(ctx, "t", body, OptionDelay(time.Second)))
+		require.NoError(t, b.PublishFrom(ctx, "t", body, OptionDelay(time.Second)))
 	}), "with options")
+}
+
+type failingreader struct{}
+
+func (failingreader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+
+func TestBrokerPublishReader(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("bodies are read from any reader", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t"))
+
+		large := bytes.Repeat([]byte("0123456789"), 100_000)
+		require.NoError(t, b.Publish(ctx, "t", strings.NewReader("string")))
+		require.NoError(t, b.Publish(ctx, "t", bytes.NewBufferString("buffer")))
+		require.NoError(t, b.Publish(ctx, "t", iotest.OneByteReader(strings.NewReader("one byte at a time"))))
+		require.NoError(t, b.Publish(ctx, "t", iotest.DataErrReader(strings.NewReader("data with eof"))))
+		require.NoError(t, b.Publish(ctx, "t", bytes.NewReader(nil)))
+		require.NoError(t, b.Publish(ctx, "t", bytes.NewReader(large)))
+
+		received := make(chan *Message, 6)
+		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		defer sub.Close()
+
+		for _, expected := range []string{"string", "buffer", "one byte at a time", "data with eof", ""} {
+			require.Equal(t, expected, string(testx.Receive(t, received, wait).Body))
+		}
+		require.Equal(t, large, testx.Receive(t, received, wait).Body)
+	})
+
+	t.Run("read errors publish nothing", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t"))
+		require.ErrorContains(t, b.Publish(ctx, "t", io.MultiReader(strings.NewReader("partial"), failingreader{})), "read failed")
+		require.ErrorIs(t, b.Publish(ctx, "t", iotest.TimeoutReader(strings.NewReader("x"))), iotest.ErrTimeout)
+
+		tp := testx.MustT(b.lookup(TopicID("t")))(t)
+		_, ok := tp.head()
+		require.False(t, ok, "nothing was appended")
+	})
+
+	t.Run("bodies larger than the maximum are rejected", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t"))
+		err := b.Publish(ctx, "t", io.LimitReader(zeros{}, MaxBody+1))
+		require.ErrorIs(t, err, ErrInvalid)
+		require.NoError(t, b.Publish(ctx, "t", io.LimitReader(zeros{}, MaxBody)), "the maximum itself is accepted")
+	})
+
+	t.Run("pooled buffers don't leak between publishes", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t"))
+		expected := sequence("m", 50)
+		for _, body := range expected {
+			require.NoError(t, b.Publish(ctx, "t", strings.NewReader(body)))
+		}
+
+		received := make(chan *Message, len(expected))
+		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		defer sub.Close()
+		require.Equal(t, expected, bodies(t, received, len(expected)))
+	})
+
+	t.Run("publishing from a reader allocates nothing", func(t *testing.T) {
+		if testing.CoverMode() != "" || raceenabled {
+			t.Skip("instrumentation allocates")
+		}
+
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(SyncNever)))
+		body := make([]byte, 1<<10)
+		r := bytes.NewReader(body)
+		require.Zero(t, testing.AllocsPerRun(1000, func() {
+			r.Reset(body)
+			require.NoError(t, b.Publish(ctx, "t", r))
+		}))
+	})
+}
+
+// zeros is an endless reader of zeros.
+type zeros struct{}
+
+func (zeros) Read(b []byte) (int, error) {
+	clear(b)
+	return len(b), nil
 }

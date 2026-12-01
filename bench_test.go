@@ -1,6 +1,7 @@
 package egq
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -67,7 +68,7 @@ func BenchmarkPublishSync(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := broker.Publish(ctx, "t", body); err != nil {
+				if err := broker.PublishFrom(ctx, "t", body); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -89,7 +90,7 @@ func BenchmarkPublish(b *testing.B) {
 				b.SetBytes(int64(size))
 				b.ReportAllocs()
 				for b.Loop() {
-					if err := c.Publish(ctx, "t", body); err != nil {
+					if err := c.PublishFrom(ctx, "t", body); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -104,7 +105,32 @@ func seed(b *testing.B, broker *Broker, topic string, body []byte, n int) {
 	b.Helper()
 	require.NoError(b, broker.Create(b.Context(), topic, TopicOptionSyncEvery(SyncNever)))
 	for range n {
-		require.NoError(b, broker.Publish(b.Context(), topic, body))
+		require.NoError(b, broker.PublishFrom(b.Context(), topic, body))
+	}
+}
+
+// BenchmarkPublishReader measures publishing from an io.Reader, the body is read into a pooled buffer.
+func BenchmarkPublishReader(b *testing.B) {
+	for _, tr := range benchtransports() {
+		for _, size := range benchsizes {
+			b.Run(fmt.Sprintf("%s/%dB", tr.name, size), func(b *testing.B) {
+				ctx := b.Context()
+				broker := newbroker(b)
+				c := tr.client(b, broker)
+				require.NoError(b, broker.Create(ctx, "t"))
+				body := make([]byte, size)
+				r := bytes.NewReader(body)
+
+				b.SetBytes(int64(size))
+				b.ReportAllocs()
+				for b.Loop() {
+					r.Reset(body)
+					if err := c.Publish(ctx, "t", r); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -158,7 +184,7 @@ func BenchmarkRoundTrip(b *testing.B) {
 			body := make([]byte, 1<<10)
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := c.Publish(ctx, "t", body); err != nil {
+				if err := c.PublishFrom(ctx, "t", body); err != nil {
 					b.Fatal(err)
 				}
 				<-received

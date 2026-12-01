@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -234,8 +235,19 @@ func (b *Broker) replace(t *topic, name string, o *egqpb.TopicOptions) (*topic, 
 	return opentopic(dir, name, b.flush)
 }
 
-// Publish the message to the topic. it is durable once Publish returns.
-func (b *Broker) Publish(ctx context.Context, topic string, body []byte, options ...Option) error {
+// Publish the message read from body to the topic, see TopicOptionSyncEvery for when it is durable.
+func (b *Broker) Publish(ctx context.Context, topic string, body io.Reader, options ...Option) error {
+	buf, err := readbody(body)
+	if err != nil {
+		return err
+	}
+	defer release(buf)
+
+	return b.PublishFrom(ctx, topic, *buf, options...)
+}
+
+// PublishFrom publishes body to the topic without copying it, body may be reused once it returns.
+func (b *Broker) PublishFrom(ctx context.Context, topic string, body []byte, options ...Option) error {
 	_, err := b.publish(TopicID(topic), newpending(body, options...))
 	return err
 }
