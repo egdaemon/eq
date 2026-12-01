@@ -272,19 +272,16 @@ func (b *Broker) channel(id [16]byte, name string) (*channel, error) {
 	return t.channel(name)
 }
 
-// Connect the handler to the channel of the topic, messages published to the topic are delivered to
-// every channel, and to one subscription of each channel. messages are delivered again when the handler
-// fails or doesn't finish within the topic's inflight timeout.
-func (b *Broker) Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) (*Subscription, error) {
+// Connect the handler to the channel of the topic and deliver messages to it until the context is
+// done, see Consumer.
+func (b *Broker) Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) error {
 	c, err := b.channel(TopicID(topic), channel)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	o := newconsumeroptions(options...)
-	return subscribe(ctx, func(ctx context.Context) error {
-		return consume(ctx, c, handler, o.maxInFlight)
-	}), nil
+	return consume(ctx, c, handler, o.maxInFlight)
 }
 
 // consume messages from the channel with the handler until the context is done.
@@ -344,41 +341,4 @@ func (b *Broker) Close() error {
 	}
 
 	return errors.Join(errs...)
-}
-
-// Subscription to a channel, see Consumer.
-type Subscription struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
-}
-
-func subscribe(ctx context.Context, run func(ctx context.Context) error) *Subscription {
-	ctx, cancel := context.WithCancel(ctx)
-	s := &Subscription{cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(s.done)
-		defer cancel()
-		s.err = run(ctx)
-	}()
-
-	return s
-}
-
-// Done is closed once the subscription has ended.
-func (t *Subscription) Done() <-chan struct{} {
-	return t.done
-}
-
-// Err that ended the subscription, nil when it was closed or its context was cancelled.
-// only valid once Done is closed.
-func (t *Subscription) Err() error {
-	return t.err
-}
-
-// Close the subscription and wait for in progress handlers to return.
-func (t *Subscription) Close() error {
-	t.cancel()
-	<-t.done
-	return t.err
 }

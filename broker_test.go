@@ -60,7 +60,7 @@ func TestBrokerTopics(t *testing.T) {
 
 	t.Run("connecting to a missing topic fails", func(t *testing.T) {
 		b := newbroker(t)
-		_, err := b.Connect(ctx, "missing", "c", collect(nil))
+		err := b.Connect(ctx, "missing", "c", collect(nil))
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 
@@ -79,7 +79,7 @@ func TestBrokerTopics(t *testing.T) {
 	t.Run("channel name is required", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
-		_, err := b.Connect(ctx, "t", "", collect(nil))
+		err := b.Connect(ctx, "t", "", collect(nil))
 		require.ErrorIs(t, err, ErrInvalid)
 	})
 
@@ -103,7 +103,9 @@ func TestBrokerTopics(t *testing.T) {
 		require.NoError(t, b.Publish(ctx, "t", []byte("x")))
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
 
-		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error { return nil })))(t)
+		received := make(chan *Message, 1)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
+		testx.Receive(t, received, wait)
 		require.NoError(t, b.Delete(ctx, "t"))
 		testx.Receive(t, sub.Done(), wait)
 		require.ErrorIs(t, sub.Err(), ErrTopicClosed)
@@ -121,7 +123,7 @@ func TestBrokerTopics(t *testing.T) {
 		require.NoError(t, b.Publish(ctx, "old", []byte("2")))
 
 		received := make(chan *Message, 10)
-		sub := testx.MustT(b.Connect(ctx, "old", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "old", "c", collect(received))
 		require.Equal(t, []string{"1"}, bodies(t, received, 1))
 		require.Equal(t, []string{"2"}, bodies(t, received, 1))
 		require.NoError(t, b.Publish(ctx, "old", []byte("3")))
@@ -133,7 +135,7 @@ func TestBrokerTopics(t *testing.T) {
 		require.ErrorIs(t, b.Publish(ctx, "old", []byte("x")), ErrNotFound)
 		require.NoError(t, b.Publish(ctx, "new", []byte("5")))
 
-		sub = testx.MustT(b.Connect(ctx, "new", "c", collect(received)))(t)
+		sub = subscribe(t, b.Connect, ctx, "new", "c", collect(received))
 		defer sub.Close()
 		require.Equal(t, []string{"4", "5"}, bodies(t, received, 2))
 		require.Equal(t, uint32(2), testx.MustT(b.lookup(TopicID("new")))(t).options.Buckets)
@@ -142,7 +144,10 @@ func TestBrokerTopics(t *testing.T) {
 	t.Run("replace ends subscriptions to the old topic", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(nil)))(t)
+		require.NoError(t, b.Publish(ctx, "t", []byte("live")))
+		received := make(chan *Message, 1)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
+		testx.Receive(t, received, wait)
 		require.NoError(t, b.Replace(ctx, "t", "t", TopicOptionInflightTimeout(time.Second)))
 		testx.Receive(t, sub.Done(), wait)
 		require.ErrorIs(t, sub.Err(), ErrTopicClosed)
@@ -171,7 +176,7 @@ func TestBrokerDelivery(t *testing.T) {
 		}
 
 		received := make(chan *Message, len(expected))
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		require.Equal(t, expected, bodies(t, received, len(expected)))
 	})
@@ -191,7 +196,7 @@ func TestBrokerDelivery(t *testing.T) {
 		require.Greater(t, len(tp.windows), 10)
 
 		received := make(chan *Message, len(expected))
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		require.Equal(t, expected, bodies(t, received, len(expected)))
 	})
@@ -209,7 +214,7 @@ func TestBrokerDelivery(t *testing.T) {
 		require.Equal(t, now.UnixNano(), rec.ts)
 
 		received := make(chan *Message, 1)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		m := testx.Receive(t, received, wait)
 		require.Equal(t, id, m.ID)
@@ -239,9 +244,9 @@ func TestBrokerDelivery(t *testing.T) {
 		}
 
 		c1, c2 := make(chan *Message, 10), make(chan *Message, 10)
-		s1 := testx.MustT(b.Connect(ctx, "t", "c1", collect(c1)))(t)
+		s1 := subscribe(t, b.Connect, ctx, "t", "c1", collect(c1))
 		defer s1.Close()
-		s2 := testx.MustT(b.Connect(ctx, "t", "c2", collect(c2)))(t)
+		s2 := subscribe(t, b.Connect, ctx, "t", "c2", collect(c2))
 		defer s2.Close()
 
 		require.Equal(t, expected, bodies(t, c1, 10))
@@ -255,7 +260,7 @@ func TestBrokerDelivery(t *testing.T) {
 		const channels = 50
 		received := make(chan *Message, channels*2)
 		for i := range channels {
-			sub := testx.MustT(b.Connect(ctx, "t", fmt.Sprintf("c%d", i), collect(received)))(t)
+			sub := subscribe(t, b.Connect, ctx, "t", fmt.Sprintf("c%d", i), collect(received))
 			defer sub.Close()
 		}
 
@@ -276,7 +281,7 @@ func TestBrokerDelivery(t *testing.T) {
 
 		received := make(chan *Message, 100)
 		for range 3 {
-			sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+			sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 			defer sub.Close()
 		}
 
@@ -293,7 +298,7 @@ func TestBrokerDelivery(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
 		received := make(chan *Message, 1)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 
 		testx.Nothing(t, received, 50*time.Millisecond)
@@ -307,13 +312,13 @@ func TestBrokerDelivery(t *testing.T) {
 		require.NoError(t, b.Publish(ctx, "t", []byte("x")))
 
 		attempts := make(chan *Message, 10)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+		sub := subscribe(t, b.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 			attempts <- m
 			if m.Attempts < 3 {
 				return errors.New("boom")
 			}
 			return nil
-		})))(t)
+		}))
 		defer sub.Close()
 
 		first := testx.Receive(t, attempts, wait)
@@ -330,7 +335,7 @@ func TestBrokerDelivery(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
 		received := make(chan *Message, 2)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 
 		published := time.Now()
@@ -355,7 +360,7 @@ func TestBrokerDelivery(t *testing.T) {
 			peak    int
 		)
 		done := make(chan *Message, 20)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+		sub := subscribe(t, b.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 			mu.Lock()
 			current++
 			peak = max(peak, current)
@@ -366,7 +371,7 @@ func TestBrokerDelivery(t *testing.T) {
 			mu.Unlock()
 			done <- m
 			return nil
-		}), ConsumerOptionMaxInFlight(4)))(t)
+		}), ConsumerOptionMaxInFlight(4))
 		defer sub.Close()
 
 		bodies(t, done, 20)
@@ -380,7 +385,7 @@ func TestBrokerDelivery(t *testing.T) {
 		require.NoError(t, b.Create(ctx, "t", TopicOptionInflightTimeout(50*time.Millisecond)))
 		require.NoError(t, b.Publish(ctx, "t", []byte("x")))
 		received := make(chan *Message, 2)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		testx.Receive(t, received, wait)
 		testx.Nothing(t, received, 200*time.Millisecond)
@@ -402,7 +407,7 @@ func TestBrokerRestart(t *testing.T) {
 		}
 
 		received := make(chan *Message, 5)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		require.Equal(t, sequence("m", 5), bodies(t, received, 5))
 		require.NoError(t, sub.Close())
 		require.NoError(t, b.Close())
@@ -410,7 +415,7 @@ func TestBrokerRestart(t *testing.T) {
 		b = testx.MustT(New(root))(t)
 		defer b.Close()
 		require.NoError(t, b.Publish(ctx, "t", []byte("after")))
-		sub = testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub = subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		require.Equal(t, "after", string(testx.Receive(t, received, wait).Body))
 		testx.Nothing(t, received, 100*time.Millisecond)
@@ -425,20 +430,20 @@ func TestBrokerRestart(t *testing.T) {
 		require.NoError(t, b.Publish(ctx, "t", []byte("delayed"), OptionDelay(200*time.Millisecond)))
 
 		received := make(chan *Message, 5)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+		sub := subscribe(t, b.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 			received <- m
 			if string(m.Body) == "unacked" {
 				return errors.New("boom")
 			}
 			return nil
-		})))(t)
+		}))
 		require.Equal(t, []string{"acked", "unacked"}, bodies(t, received, 2))
 		require.NoError(t, sub.Close())
 		require.NoError(t, b.Close())
 
 		b = testx.MustT(New(root))(t)
 		defer b.Close()
-		sub = testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub = subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 
 		m := testx.Receive(t, received, wait)
@@ -555,13 +560,13 @@ func TestBrokerSync(t *testing.T) {
 
 		// m0 and m1 are acknowledged, m2 is in flight, m3 has been read.
 		received := make(chan *Message, 4)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+		sub := subscribe(t, b.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 			received <- m
 			if string(m.Body) == "m2" {
 				return errors.New("boom")
 			}
 			return nil
-		}), ConsumerOptionMaxInFlight(4)))(t)
+		}), ConsumerOptionMaxInFlight(4))
 		require.ElementsMatch(t, sequence("m", 4), bodies(t, received, 4))
 		require.NoError(t, sub.Close())
 
@@ -589,7 +594,7 @@ func TestBrokerSync(t *testing.T) {
 		require.Equal(t, keep, id1.Offset(), "new messages are written where the recovered log ends")
 		require.NoError(t, b.Publish(ctx, "t", []byte("after-2")))
 
-		sub = testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub = subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		for _, expected := range []string{"after-1", "after-2"} {
 			m := testx.Receive(t, received, wait)
@@ -644,7 +649,7 @@ func TestBrokerPublishReader(t *testing.T) {
 		require.NoError(t, b.PublishFrom(ctx, "t", bytes.NewReader(large)))
 
 		received := make(chan *Message, 6)
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 
 		for _, expected := range []string{"string", "buffer", "one byte at a time", "data with eof", ""} {
@@ -681,7 +686,7 @@ func TestBrokerPublishReader(t *testing.T) {
 		}
 
 		received := make(chan *Message, len(expected))
-		sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		require.Equal(t, expected, bodies(t, received, len(expected)))
 	})

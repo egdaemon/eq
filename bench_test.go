@@ -7,7 +7,6 @@ import (
 	"io"
 	"testing"
 
-	"github.com/egdaemon/eg/egq/internal/testx"
 	"github.com/egdaemon/eg/egq/protocol"
 	"github.com/stretchr/testify/require"
 )
@@ -152,10 +151,10 @@ func BenchmarkConsume(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
 
-				sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+				sub := subscribe(b, c.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 					received <- struct{}{}
 					return nil
-				}), ConsumerOptionMaxInFlight(inflight)))(b)
+				}), ConsumerOptionMaxInFlight(inflight))
 				for range b.N {
 					<-received
 				}
@@ -177,10 +176,10 @@ func BenchmarkRoundTrip(b *testing.B) {
 			require.NoError(b, broker.Create(ctx, "t"))
 
 			received := make(chan struct{}, 1)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+			sub := subscribe(b, c.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 				received <- struct{}{}
 				return nil
-			})))(b)
+			}))
 			defer sub.Close()
 
 			body := make([]byte, 1<<10)

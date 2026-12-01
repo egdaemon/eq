@@ -169,7 +169,7 @@ func TestTopicRecovery(t *testing.T) {
 	require.NoError(t, b.Publish(ctx, "t", []byte("3")))
 
 	received := make(chan *Message, 10)
-	sub := testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+	sub := subscribe(t, b.Connect, ctx, "t", "c", collect(received))
 	defer sub.Close()
 
 	for _, expected := range []string{"1", "2", "3"} {

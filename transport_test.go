@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -159,7 +160,7 @@ func TestTransportDelivery(t *testing.T) {
 			}
 
 			received := make(chan *Message, len(expected))
-			sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+			sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received))
 			defer sub.Close()
 
 			for _, body := range expected[25:] {
@@ -177,7 +178,7 @@ func TestTransportDelivery(t *testing.T) {
 			id := testx.MustT(c.publish(ctx, "t", []byte("x")))(t)
 
 			received := make(chan *Message, 1)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+			sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received))
 			defer sub.Close()
 
 			m := testx.Receive(t, received, wait)
@@ -190,7 +191,7 @@ func TestTransportDelivery(t *testing.T) {
 
 	t.Run("subscribing to a missing topic fails", func(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
-			_, err := c.Connect(ctx, "missing", "c", collect(nil))
+			err := c.Connect(ctx, "missing", "c", collect(nil))
 			require.ErrorIs(t, err, ErrNotFound)
 		})
 	})
@@ -201,13 +202,13 @@ func TestTransportDelivery(t *testing.T) {
 			require.NoError(t, c.Publish(ctx, "t", []byte("x")))
 
 			attempts := make(chan *Message, 5)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+			sub := subscribe(t, c.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 				attempts <- m
 				if m.Attempts < 2 {
 					return errors.New("boom")
 				}
 				return nil
-			})))(t)
+			}))
 			defer sub.Close()
 
 			require.Equal(t, uint32(1), testx.Receive(t, attempts, wait).Attempts)
@@ -220,7 +221,7 @@ func TestTransportDelivery(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 			require.NoError(t, c.Create(ctx, "t"))
 			received := make(chan *Message, 2)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+			sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received))
 			defer sub.Close()
 
 			published := time.Now()
@@ -237,16 +238,16 @@ func TestTransportDelivery(t *testing.T) {
 			require.NoError(t, c.Publish(ctx, "t", []byte("x")))
 
 			held := make(chan *Message, 1)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+			sub := subscribe(t, c.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 				held <- m
 				<-ctx.Done()
 				return ctx.Err()
-			})))(t)
+			}))
 			first := testx.Receive(t, held, wait)
 			require.NoError(t, sub.Close())
 
 			received := make(chan *Message, 1)
-			sub = testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+			sub = subscribe(t, c.Connect, ctx, "t", "c", collect(received))
 			defer sub.Close()
 			m := testx.Receive(t, received, wait)
 			require.Equal(t, first.ID, m.ID)
@@ -263,14 +264,14 @@ func TestTransportDelivery(t *testing.T) {
 
 			release := make(chan struct{})
 			started := make(chan *Message, 10)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+			sub := subscribe(t, c.Connect, ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
 				started <- m
 				select {
 				case <-release:
 				case <-ctx.Done():
 				}
 				return nil
-			}), ConsumerOptionMaxInFlight(3)))(t)
+			}), ConsumerOptionMaxInFlight(3))
 			defer sub.Close()
 
 			bodies(t, started, 3)
@@ -283,7 +284,10 @@ func TestTransportDelivery(t *testing.T) {
 	t.Run("deleting the topic ends subscriptions", func(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 			require.NoError(t, c.Create(ctx, "t"))
-			sub := testx.MustT(c.Connect(ctx, "t", "c", collect(nil)))(t)
+			received := make(chan *Message, 1)
+			sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received))
+			require.NoError(t, c.Publish(ctx, "t", []byte("live")))
+			testx.Receive(t, received, wait)
 			require.NoError(t, c.Delete(ctx, "t"))
 			testx.Receive(t, sub.Done(), wait)
 			require.ErrorIs(t, sub.Err(), ErrTopicClosed)
@@ -294,7 +298,7 @@ func TestTransportDelivery(t *testing.T) {
 		eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 			require.NoError(t, c.Create(ctx, "t"))
 			received := make(chan *Message, 100)
-			sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received), ConsumerOptionMaxInFlight(8)))(t)
+			sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received), ConsumerOptionMaxInFlight(8))
 			defer sub.Close()
 
 			var wg sync.WaitGroup
@@ -349,7 +353,7 @@ func TestTransportSessions(t *testing.T) {
 				c := tr.client(t, b)
 				defer c.Close()
 				require.NoError(t, c.Create(ctx, "t"))
-				sub := testx.MustT(c.Connect(ctx, "t", "c", collect(nil)))(t)
+				sub := subscribe(t, c.Connect, ctx, "t", "c", collect(nil))
 
 				require.NoError(t, b.Close())
 				testx.Receive(t, sub.Done(), wait)
@@ -386,7 +390,7 @@ func TestTransportLargeBodies(t *testing.T) {
 	eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 		require.NoError(t, c.Create(ctx, "t"))
 		received := make(chan *Message, 3)
-		sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 
 		var expected [][]byte
@@ -416,10 +420,56 @@ func TestTransportPublishReader(t *testing.T) {
 		require.ErrorIs(t, c.PublishFrom(ctx, "t", io.LimitReader(zeros{}, MaxBody+1)), ErrInvalid)
 
 		received := make(chan *Message, 2)
-		sub := testx.MustT(c.Connect(ctx, "t", "c", collect(received)))(t)
+		sub := subscribe(t, c.Connect, ctx, "t", "c", collect(received))
 		defer sub.Close()
 		require.Equal(t, "small", string(testx.Receive(t, received, wait).Body))
 		require.Equal(t, large, testx.Receive(t, received, wait).Body)
 		testx.Nothing(t, received, 50*time.Millisecond)
+	})
+}
+
+func TestConnectContext(t *testing.T) {
+	check := func(t *testing.T, publish func([]byte) error, connect func(context.Context, string, string, Handler, ...ConsumerOption) error) {
+		require.NoError(t, publish([]byte("m")))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		started, release := make(chan struct{}), make(chan struct{})
+		var finished atomic.Bool
+		returned := make(chan error, 1)
+		go func() {
+			returned <- connect(ctx, "t", "c", HandlerFunc(func(context.Context, *Message) error {
+				close(started)
+				<-release
+				finished.Store(true)
+				return nil
+			}))
+		}()
+
+		testx.Receive(t, started, wait)
+		cancel()
+		testx.Nothing(t, returned, 50*time.Millisecond)
+		close(release)
+		require.NoError(t, testx.Receive(t, returned, wait), "cancellation isn't an error")
+		require.True(t, finished.Load(), "in progress handlers return first")
+	}
+
+	t.Run("broker", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(t.Context(), "t"))
+		check(t, func(body []byte) error { return b.Publish(t.Context(), "t", body) }, b.Connect)
+	})
+
+	eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
+		require.NoError(t, c.Create(t.Context(), "t"))
+		check(t, func(body []byte) error { return c.Publish(t.Context(), "t", body) }, c.Connect)
+	})
+
+	t.Run("a cancelled context returns immediately", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(t.Context(), "t"))
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.NoError(t, b.Connect(ctx, "t", "c", collect(nil)))
+		require.NoError(t, NewMemory(b).Connect(ctx, "t", "c", collect(nil)))
 	})
 }

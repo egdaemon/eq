@@ -133,7 +133,14 @@ func release(buf *[]byte) {
 
 // Consumer subscribes handlers to the channels of topics.
 type Consumer interface {
-	Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) (*Subscription, error)
+	// Connect the handler to the channel of the topic and deliver messages to it until the context is
+	// done. messages published to the topic are delivered to every channel, and to one consumer of
+	// each channel. messages are delivered again when the handler fails or doesn't finish within the
+	// topic's inflight timeout. a new channel starts from the topic's oldest message.
+	//
+	// Connect blocks, it returns nil once the context is done and in progress handlers have returned,
+	// otherwise the error that ended the subscription.
+	Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) error
 }
 
 // Admin manages topics.

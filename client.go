@@ -160,47 +160,42 @@ func (t *Client) Replace(ctx context.Context, old, topic string, options ...Topi
 	return err
 }
 
-// Connect the handler to the channel of the topic over a dedicated session, see Broker.Connect.
-// the subscription ends when the session fails; Err reports why.
-func (t *Client) Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) (*Subscription, error) {
+// Connect the handler to the channel of the topic over a dedicated session, see Consumer.
+func (t *Client) Connect(ctx context.Context, topic, channel string, handler Handler, options ...ConsumerOption) error {
 	o := newconsumeroptions(options...)
 
 	conn, err := t.dialer.Dial(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	r := protocol.NewReader(conn)
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	resp, err := exchange(conn, r, &protocol.Sub{
-		Pattern: TopicID(topic),
-		Options: marshal(&egqpb.SubscribeOptions{Channel: channel, MaxInFlight: o.maxInFlight}),
-	})
-	if !stop() {
-		conn.Close()
-		return nil, context.Cause(ctx)
-	}
-	if err == nil {
-		_, err = response(resp)
-	}
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-
-	return subscribe(ctx, func(ctx context.Context) error {
-		return receive(ctx, conn, r, topic, handler, o.maxInFlight)
-	}), nil
-}
-
-// receive messages from the subscribed session and handle them, acknowledging the ones that succeed.
-func receive(ctx context.Context, conn io.ReadWriteCloser, r *protocol.Reader, topic string, handler Handler, max uint32) error {
+	// the session ends with the context.
 	var once sync.Once
 	closeconn := func() { once.Do(func() { conn.Close() }) }
 	defer closeconn()
 	stop := context.AfterFunc(ctx, closeconn)
 	defer stop()
 
+	r := protocol.NewReader(conn)
+	resp, err := exchange(conn, r, &protocol.Sub{
+		Pattern: TopicID(topic),
+		Options: marshal(&egqpb.SubscribeOptions{Channel: channel, MaxInFlight: o.maxInFlight}),
+	})
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err == nil {
+		_, err = response(resp)
+	}
+	if err != nil {
+		return err
+	}
+
+	return receive(ctx, conn, r, topic, handler, o.maxInFlight)
+}
+
+// receive messages from the subscribed session and handle them, acknowledging the ones that succeed.
+func receive(ctx context.Context, conn io.Writer, r *protocol.Reader, topic string, handler Handler, max uint32) error {
 	var (
 		wg  sync.WaitGroup
 		wmu sync.Mutex
