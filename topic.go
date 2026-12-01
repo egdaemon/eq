@@ -168,9 +168,10 @@ type topic struct {
 	// window the writers belong to, only the head window is ever written to.
 	writing int64
 	// open logs of the window being written, indexed by bucket.
-	writers  []*logwriter
-	readers  map[segkey]*os.File
-	notify   chan struct{}
+	writers []*logwriter
+	readers map[segkey]*os.File
+	// changed notifies channels waiting for messages to be appended.
+	changed  signal
 	channels map[string]*channel
 	closed   bool
 	done     chan struct{}
@@ -195,7 +196,6 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 		options:  options,
 		segments: make(map[int64][]int64),
 		readers:  make(map[segkey]*os.File),
-		notify:   make(chan struct{}),
 		channels: make(map[string]*channel),
 		done:     make(chan struct{}),
 	}
@@ -248,11 +248,20 @@ func (t *topic) inflightTimeout() time.Duration {
 	return time.Duration(t.options.InflightTimeoutNs)
 }
 
-// changed is closed the next time a message is appended or the topic closes.
-func (t *topic) changed() <-chan struct{} {
+// observe the topic before checking for messages: the sequence to wait on if there are none and
+// the inflight timeout of messages that are.
+func (t *topic) observe() (seen uint64, timeout time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.notify
+	return t.changed.seq, time.Duration(t.options.InflightTimeoutNs)
+}
+
+// appended returns a channel closed the next time a message is appended, ok is false when one was
+// appended since seen was observed.
+func (t *topic) appended(seen uint64) (<-chan struct{}, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.changed.wait(seen)
 }
 
 func bucketof(ts int64, buckets uint32) uint8 {
@@ -296,8 +305,7 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 		t.windows = append(t.windows, k.window)
 	}
 
-	close(t.notify)
-	t.notify = make(chan struct{})
+	t.changed.notify()
 
 	return NewID(windowID(k.window), k.bucket, offset), nil
 }
@@ -482,8 +490,7 @@ func (t *topic) close() error {
 
 	t.closed = true
 	close(t.done)
-	close(t.notify)
-	t.notify = make(chan struct{})
+	t.changed.notify()
 	channels := t.channels
 	t.channels = nil
 	t.mu.Unlock()

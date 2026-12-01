@@ -73,7 +73,8 @@ type channel struct {
 	sizes   []int64
 	pending map[ID]*entry
 	queue   schedule
-	notify  chan struct{}
+	// changed notifies waiters of messages requeued and the channel closing.
+	changed signal
 	dirty   bool
 	closed  bool
 
@@ -97,7 +98,6 @@ func openchannel(t *topic, name string) (*channel, error) {
 		path:    channelpath(t.dir, name),
 		flush:   t.flush,
 		pending: make(map[ID]*entry),
-		notify:  make(chan struct{}),
 		stop:    make(chan struct{}),
 		stopped: make(chan struct{}),
 	}
@@ -225,8 +225,7 @@ func (c *channel) flusher() {
 
 // wake waiters for the channel, the caller must hold mu.
 func (c *channel) wake() {
-	close(c.notify)
-	c.notify = make(chan struct{})
+	c.changed.notify()
 }
 
 func (c *channel) message(id ID, rec record, attempts uint32) Message {
@@ -250,9 +249,9 @@ func (c *channel) next(ctx context.Context, timer *time.Timer) (Message, error) 
 			return Message{}, ErrTopicClosed
 		}
 
-		local, remote := c.notify, c.t.changed()
+		// observed before checking for messages, so an append after the check isn't missed.
+		seen, timeout := c.t.observe()
 		now := time.Now()
-		timeout := c.t.inflightTimeout()
 
 		if len(c.queue) > 0 && !c.queue[0].at.After(now) {
 			e := c.queue[0]
@@ -292,6 +291,15 @@ func (c *channel) next(ctx context.Context, timer *time.Timer) (Message, error) 
 			c.mu.Unlock()
 			return c.message(id, rec, e.attempts), nil
 		}
+
+		remote, ok := c.t.appended(seen)
+		if !ok {
+			c.mu.Unlock()
+			continue
+		}
+
+		// mu has been held since checking the channel, nothing can have changed it.
+		local, _ := c.changed.wait(c.changed.seq)
 
 		wait := time.Hour
 		if len(c.queue) > 0 {

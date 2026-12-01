@@ -244,6 +244,28 @@ func TestBrokerDelivery(t *testing.T) {
 		require.Equal(t, expected, bodies(t, c2, 10))
 	})
 
+	t.Run("a publish wakes every idle channel", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t"))
+
+		const channels = 50
+		received := make(chan *Message, channels*2)
+		for i := range channels {
+			sub := testx.MustT(b.Connect(ctx, "t", fmt.Sprintf("c%d", i), collect(received)))(t)
+			defer sub.Close()
+		}
+
+		for _, body := range []string{"first", "second"} {
+			// let every subscription go idle before publishing.
+			time.Sleep(20 * time.Millisecond)
+			require.NoError(t, b.Publish(ctx, "t", []byte(body)))
+			for range channels {
+				require.Equal(t, body, string(testx.Receive(t, received, wait).Body))
+			}
+		}
+		testx.Nothing(t, received, 50*time.Millisecond)
+	})
+
 	t.Run("subscriptions of a channel share its messages", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t"))
