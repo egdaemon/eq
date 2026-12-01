@@ -448,11 +448,27 @@ func TestBrokerSync(t *testing.T) {
 		require.Equal(t, uint64(5), syncs(t, b, "t"))
 	})
 
-	t.Run("every n messages", func(t *testing.T) {
+	t.Run("each log every n messages", func(t *testing.T) {
 		b := newbroker(t)
 		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(3), TopicOptionBuckets(4)))
-		publish(t, b, "t", 7)
-		require.Equal(t, uint64(2), syncs(t, b, "t"))
+		tp := testx.MustT(b.lookup(TopicID("t")))(t)
+
+		// well inside a window so every message shares it.
+		now := time.Now().Truncate(Window).Add(time.Second)
+		perbucket := map[uint8]int{}
+		for i := range 40 {
+			id := testx.MustT(tp.append(now.Add(time.Duration(i)), 0, []byte("x")))(t)
+			require.Equal(t, WindowID(now), id.Window(), "messages must share a window")
+			perbucket[id.Bucket()]++
+		}
+		require.Greater(t, len(perbucket), 1, "messages must be spread across buckets")
+
+		var expected uint64
+		for bucket, n := range perbucket {
+			expected += uint64(n / 3)
+			require.Equal(t, uint32(n%3), tp.unsynced[segkey{window: now.Truncate(Window).UnixMilli(), bucket: bucket}])
+		}
+		require.Equal(t, expected, syncs(t, b, "t"))
 	})
 
 	t.Run("never", func(t *testing.T) {
@@ -464,14 +480,17 @@ func TestBrokerSync(t *testing.T) {
 		require.Zero(t, tp.syncs)
 	})
 
-	t.Run("pending messages are synced on close", func(t *testing.T) {
+	t.Run("each log with pending messages is synced on close", func(t *testing.T) {
 		b := newbroker(t)
-		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(100)))
-		publish(t, b, "t", 5)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(100), TopicOptionBuckets(4)))
+		publish(t, b, "t", 20)
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
 		require.Zero(t, tp.syncs)
+		logs := uint64(len(tp.unsynced))
+		require.Greater(t, logs, uint64(1))
 		require.NoError(t, tp.close())
-		require.Equal(t, uint64(1), tp.syncs)
+		require.Equal(t, logs, tp.syncs)
+		require.Empty(t, tp.unsynced)
 	})
 
 	t.Run("logs of a completed window are synced", func(t *testing.T) {
