@@ -19,11 +19,13 @@ func benchtransports() []struct {
 	name   string
 	client func(testing.TB, *Broker) interface {
 		Publisher
+		BytesPublisher
 		Consumer
 	}
 } {
 	type pubsub = interface {
 		Publisher
+		BytesPublisher
 		Consumer
 	}
 

@@ -29,12 +29,14 @@ type Client struct {
 }
 
 var (
-	_ Publisher = (*Client)(nil)
-	_ Consumer  = (*Client)(nil)
-	_ Admin     = (*Client)(nil)
-	_ Publisher = (*Broker)(nil)
-	_ Consumer  = (*Broker)(nil)
-	_ Admin     = (*Broker)(nil)
+	_ Publisher      = (*Client)(nil)
+	_ BytesPublisher = (*Client)(nil)
+	_ Consumer       = (*Client)(nil)
+	_ Admin          = (*Client)(nil)
+	_ Publisher      = (*Broker)(nil)
+	_ BytesPublisher = (*Broker)(nil)
+	_ Consumer       = (*Broker)(nil)
+	_ Admin          = (*Broker)(nil)
 )
 
 // NewClient of the broker reached through the dialer.
