@@ -73,6 +73,25 @@ func BenchmarkPublish(b *testing.B) {
 	}
 }
 
+// seed the topic with n messages without fsyncing each one. publishing durably is measured by
+// BenchmarkPublish; seeding that way would make the untimed setup dominate on a real disk.
+func seed(b *testing.B, broker *Broker, topic string, body []byte, n int) {
+	b.Helper()
+	tp := testx.MustT(broker.lookup(TopicID(topic)))(b)
+	tp.mu.Lock()
+	tp.nosync = true
+	tp.mu.Unlock()
+	defer func() {
+		tp.mu.Lock()
+		tp.nosync = false
+		tp.mu.Unlock()
+	}()
+
+	for range n {
+		require.NoError(b, broker.Publish(b.Context(), topic, body))
+	}
+}
+
 // BenchmarkConsume measures delivering and acknowledging messages already in the log.
 func BenchmarkConsume(b *testing.B) {
 	for _, tr := range benchtransports() {
@@ -83,9 +102,7 @@ func BenchmarkConsume(b *testing.B) {
 				c := tr.client(b, broker)
 				require.NoError(b, broker.Create(ctx, "t"))
 				body := make([]byte, 1<<10)
-				for range b.N {
-					require.NoError(b, broker.Publish(ctx, "t", body))
-				}
+				seed(b, broker, "t", body, b.N)
 
 				received := make(chan struct{}, b.N)
 				b.SetBytes(int64(len(body)))

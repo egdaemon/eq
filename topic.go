@@ -141,7 +141,9 @@ type topic struct {
 	// windows with at least one log, ascending. the last is the head, the only window written to.
 	windows []int64
 	// timestamp of the last record written, timestamps strictly increase.
-	last     int64
+	last int64
+	// nosync skips fsync on append, only used to seed benchmarks quickly.
+	nosync   bool
 	writers  map[segkey]*os.File
 	readers  map[segkey]*os.File
 	notify   chan struct{}
@@ -254,8 +256,10 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 		return ID{}, err
 	}
 
-	if err := w.Sync(); err != nil {
-		return ID{}, err
+	if !t.nosync {
+		if err := w.Sync(); err != nil {
+			return ID{}, err
+		}
 	}
 
 	t.last = ts
