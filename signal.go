@@ -1,4 +1,4 @@
-package egq
+package eq
 
 // signal is a broadcast to goroutines waiting for a change. it is guarded by its owner's mutex.
 //

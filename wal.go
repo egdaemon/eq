@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"encoding/binary"
@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// records are framed as [len u32][crc32c u32][meta_len u16][egqpb.RecordMeta][body]. len and the
+// records are framed as [len u32][crc32c u32][meta_len u16][eqpb.RecordMeta][body]. len and the
 // checksum cover everything after them. the body is stored raw so it is never copied to be written or read.
 const recordHeader = 8
 
@@ -71,13 +71,13 @@ type record struct {
 	body  []byte
 }
 
-// field numbers of egqpb.RecordMeta.
+// field numbers of eqpb.RecordMeta.
 const (
 	metaTs    protowire.Number = 1
 	metaDelay protowire.Number = 2
 )
 
-// appendmeta encodes the record's egqpb.RecordMeta without allocating a message.
+// appendmeta encodes the record's eqpb.RecordMeta without allocating a message.
 func appendmeta(b []byte, r record) []byte {
 	if r.ts != 0 {
 		b = protowire.AppendTag(b, metaTs, protowire.VarintType)
@@ -90,7 +90,7 @@ func appendmeta(b []byte, r record) []byte {
 	return b
 }
 
-// decodemeta decodes egqpb.RecordMeta into the record, unknown fields are skipped.
+// decodemeta decodes eqpb.RecordMeta into the record, unknown fields are skipped.
 func decodemeta(b []byte, r *record) error {
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)

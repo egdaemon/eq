@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
-	"github.com/egdaemon/egq/protocol"
+	"github.com/egdaemon/eq/eqpb"
+	"github.com/egdaemon/eq/protocol"
 )
 
 // session is a single stream with a client. a session may issue any number of requests and hold at most one subscription.
@@ -132,7 +132,7 @@ func (t *session) publish(f *protocol.Pub) (_ []byte, err error) {
 }
 
 func (t *session) create(ctx context.Context, f *protocol.Create) error {
-	opts, err := unmarshal[egqpb.TopicOptions](f.Options)
+	opts, err := unmarshal[eqpb.TopicOptions](f.Options)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (t *session) create(ctx context.Context, f *protocol.Create) error {
 }
 
 func (t *session) replace(ctx context.Context, f *protocol.Replace) error {
-	opts, err := unmarshal[egqpb.TopicOptions](f.Options)
+	opts, err := unmarshal[eqpb.TopicOptions](f.Options)
 	if err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func (t *session) replace(ctx context.Context, f *protocol.Replace) error {
 }
 
 func (t *session) subscribe(f *protocol.Sub) (*delivery, error) {
-	opts, err := unmarshal[egqpb.SubscribeOptions](f.Options)
+	opts, err := unmarshal[eqpb.SubscribeOptions](f.Options)
 	if err != nil {
 		return nil, err
 	}

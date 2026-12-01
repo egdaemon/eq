@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/egdaemon/egq/internal/testx"
+	"github.com/egdaemon/eq/internal/testx"
 	"github.com/stretchr/testify/require"
 )
 

@@ -2,9 +2,9 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        v7.36.1
-// source: egq.proto
+// source: eq.proto
 
-package egqpb
+package eqpb
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -36,7 +36,7 @@ type RecordMeta struct {
 
 func (x *RecordMeta) Reset() {
 	*x = RecordMeta{}
-	mi := &file_egq_proto_msgTypes[0]
+	mi := &file_eq_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -48,7 +48,7 @@ func (x *RecordMeta) String() string {
 func (*RecordMeta) ProtoMessage() {}
 
 func (x *RecordMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[0]
+	mi := &file_eq_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -61,7 +61,7 @@ func (x *RecordMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordMeta.ProtoReflect.Descriptor instead.
 func (*RecordMeta) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{0}
+	return file_eq_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *RecordMeta) GetTsNs() int64 {
@@ -94,7 +94,7 @@ type TopicOptions struct {
 
 func (x *TopicOptions) Reset() {
 	*x = TopicOptions{}
-	mi := &file_egq_proto_msgTypes[1]
+	mi := &file_eq_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -106,7 +106,7 @@ func (x *TopicOptions) String() string {
 func (*TopicOptions) ProtoMessage() {}
 
 func (x *TopicOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[1]
+	mi := &file_eq_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -119,7 +119,7 @@ func (x *TopicOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopicOptions.ProtoReflect.Descriptor instead.
 func (*TopicOptions) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{1}
+	return file_eq_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *TopicOptions) GetBuckets() uint32 {
@@ -153,7 +153,7 @@ type PublishOptions struct {
 
 func (x *PublishOptions) Reset() {
 	*x = PublishOptions{}
-	mi := &file_egq_proto_msgTypes[2]
+	mi := &file_eq_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -165,7 +165,7 @@ func (x *PublishOptions) String() string {
 func (*PublishOptions) ProtoMessage() {}
 
 func (x *PublishOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[2]
+	mi := &file_eq_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -178,7 +178,7 @@ func (x *PublishOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishOptions.ProtoReflect.Descriptor instead.
 func (*PublishOptions) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{2}
+	return file_eq_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *PublishOptions) GetDelayNs() int64 {
@@ -200,7 +200,7 @@ type SubscribeOptions struct {
 
 func (x *SubscribeOptions) Reset() {
 	*x = SubscribeOptions{}
-	mi := &file_egq_proto_msgTypes[3]
+	mi := &file_eq_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -212,7 +212,7 @@ func (x *SubscribeOptions) String() string {
 func (*SubscribeOptions) ProtoMessage() {}
 
 func (x *SubscribeOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[3]
+	mi := &file_eq_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -225,7 +225,7 @@ func (x *SubscribeOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeOptions.ProtoReflect.Descriptor instead.
 func (*SubscribeOptions) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{3}
+	return file_eq_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SubscribeOptions) GetChannel() string {
@@ -254,7 +254,7 @@ type Delivery struct {
 
 func (x *Delivery) Reset() {
 	*x = Delivery{}
-	mi := &file_egq_proto_msgTypes[4]
+	mi := &file_eq_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -266,7 +266,7 @@ func (x *Delivery) String() string {
 func (*Delivery) ProtoMessage() {}
 
 func (x *Delivery) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[4]
+	mi := &file_eq_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -279,7 +279,7 @@ func (x *Delivery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Delivery.ProtoReflect.Descriptor instead.
 func (*Delivery) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{4}
+	return file_eq_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Delivery) GetTsNs() int64 {
@@ -311,7 +311,7 @@ type Pending struct {
 
 func (x *Pending) Reset() {
 	*x = Pending{}
-	mi := &file_egq_proto_msgTypes[5]
+	mi := &file_eq_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -323,7 +323,7 @@ func (x *Pending) String() string {
 func (*Pending) ProtoMessage() {}
 
 func (x *Pending) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[5]
+	mi := &file_eq_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -336,7 +336,7 @@ func (x *Pending) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pending.ProtoReflect.Descriptor instead.
 func (*Pending) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{5}
+	return file_eq_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Pending) GetId() []byte {
@@ -381,7 +381,7 @@ type ChannelState struct {
 
 func (x *ChannelState) Reset() {
 	*x = ChannelState{}
-	mi := &file_egq_proto_msgTypes[6]
+	mi := &file_eq_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -393,7 +393,7 @@ func (x *ChannelState) String() string {
 func (*ChannelState) ProtoMessage() {}
 
 func (x *ChannelState) ProtoReflect() protoreflect.Message {
-	mi := &file_egq_proto_msgTypes[6]
+	mi := &file_eq_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -406,7 +406,7 @@ func (x *ChannelState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelState.ProtoReflect.Descriptor instead.
 func (*ChannelState) Descriptor() ([]byte, []int) {
-	return file_egq_proto_rawDescGZIP(), []int{6}
+	return file_eq_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ChannelState) GetWindowMs() int64 {
@@ -430,11 +430,11 @@ func (x *ChannelState) GetPending() []*Pending {
 	return nil
 }
 
-var File_egq_proto protoreflect.FileDescriptor
+var File_eq_proto protoreflect.FileDescriptor
 
-const file_egq_proto_rawDesc = "" +
+const file_eq_proto_rawDesc = "" +
 	"\n" +
-	"\tegq.proto\x12\x03egq\"<\n" +
+	"\beq.proto\x12\x02eq\"<\n" +
 	"\n" +
 	"RecordMeta\x12\x13\n" +
 	"\x05ts_ns\x18\x01 \x01(\x03R\x04tsNs\x12\x19\n" +
@@ -456,36 +456,36 @@ const file_egq_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x13\n" +
 	"\x05at_ns\x18\x02 \x01(\x03R\x04atNs\x12\x1a\n" +
 	"\battempts\x18\x03 \x01(\rR\battempts\x12\x1a\n" +
-	"\binflight\x18\x04 \x01(\bR\binflight\"m\n" +
+	"\binflight\x18\x04 \x01(\bR\binflight\"l\n" +
 	"\fChannelState\x12\x1b\n" +
 	"\twindow_ms\x18\x01 \x01(\x03R\bwindowMs\x12\x18\n" +
-	"\aoffsets\x18\x02 \x03(\x03R\aoffsets\x12&\n" +
-	"\apending\x18\x03 \x03(\v2\f.egq.PendingR\apendingB\x1fZ\x1dgithub.com/egdaemon/egq/egqpbb\x06proto3"
+	"\aoffsets\x18\x02 \x03(\x03R\aoffsets\x12%\n" +
+	"\apending\x18\x03 \x03(\v2\v.eq.PendingR\apendingB\x1dZ\x1bgithub.com/egdaemon/eq/eqpbb\x06proto3"
 
 var (
-	file_egq_proto_rawDescOnce sync.Once
-	file_egq_proto_rawDescData []byte
+	file_eq_proto_rawDescOnce sync.Once
+	file_eq_proto_rawDescData []byte
 )
 
-func file_egq_proto_rawDescGZIP() []byte {
-	file_egq_proto_rawDescOnce.Do(func() {
-		file_egq_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_egq_proto_rawDesc), len(file_egq_proto_rawDesc)))
+func file_eq_proto_rawDescGZIP() []byte {
+	file_eq_proto_rawDescOnce.Do(func() {
+		file_eq_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_eq_proto_rawDesc), len(file_eq_proto_rawDesc)))
 	})
-	return file_egq_proto_rawDescData
+	return file_eq_proto_rawDescData
 }
 
-var file_egq_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
-var file_egq_proto_goTypes = []any{
-	(*RecordMeta)(nil),       // 0: egq.RecordMeta
-	(*TopicOptions)(nil),     // 1: egq.TopicOptions
-	(*PublishOptions)(nil),   // 2: egq.PublishOptions
-	(*SubscribeOptions)(nil), // 3: egq.SubscribeOptions
-	(*Delivery)(nil),         // 4: egq.Delivery
-	(*Pending)(nil),          // 5: egq.Pending
-	(*ChannelState)(nil),     // 6: egq.ChannelState
+var file_eq_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_eq_proto_goTypes = []any{
+	(*RecordMeta)(nil),       // 0: eq.RecordMeta
+	(*TopicOptions)(nil),     // 1: eq.TopicOptions
+	(*PublishOptions)(nil),   // 2: eq.PublishOptions
+	(*SubscribeOptions)(nil), // 3: eq.SubscribeOptions
+	(*Delivery)(nil),         // 4: eq.Delivery
+	(*Pending)(nil),          // 5: eq.Pending
+	(*ChannelState)(nil),     // 6: eq.ChannelState
 }
-var file_egq_proto_depIdxs = []int32{
-	5, // 0: egq.ChannelState.pending:type_name -> egq.Pending
+var file_eq_proto_depIdxs = []int32{
+	5, // 0: eq.ChannelState.pending:type_name -> eq.Pending
 	1, // [1:1] is the sub-list for method output_type
 	1, // [1:1] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
@@ -493,26 +493,26 @@ var file_egq_proto_depIdxs = []int32{
 	0, // [0:1] is the sub-list for field type_name
 }
 
-func init() { file_egq_proto_init() }
-func file_egq_proto_init() {
-	if File_egq_proto != nil {
+func init() { file_eq_proto_init() }
+func file_eq_proto_init() {
+	if File_eq_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_egq_proto_rawDesc), len(file_egq_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_eq_proto_rawDesc), len(file_eq_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_egq_proto_goTypes,
-		DependencyIndexes: file_egq_proto_depIdxs,
-		MessageInfos:      file_egq_proto_msgTypes,
+		GoTypes:           file_eq_proto_goTypes,
+		DependencyIndexes: file_eq_proto_depIdxs,
+		MessageInfos:      file_eq_proto_msgTypes,
 	}.Build()
-	File_egq_proto = out.File
-	file_egq_proto_goTypes = nil
-	file_egq_proto_depIdxs = nil
+	File_eq_proto = out.File
+	file_eq_proto_goTypes = nil
+	file_eq_proto_depIdxs = nil
 }

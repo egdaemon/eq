@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/egdaemon/egq/protocol"
+	"github.com/egdaemon/eq/protocol"
 	"github.com/stretchr/testify/require"
 )
 

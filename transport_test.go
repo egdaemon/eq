@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"bytes"
@@ -21,9 +21,9 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
-	"github.com/egdaemon/egq/internal/testx"
-	"github.com/egdaemon/egq/protocol"
+	"github.com/egdaemon/eq/eqpb"
+	"github.com/egdaemon/eq/internal/testx"
+	"github.com/egdaemon/eq/protocol"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/quic"
 )
@@ -35,7 +35,7 @@ func tlspair(t testing.TB) (server, client *tls.Config) {
 	key := testx.MustT(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "egq"},
+		Subject:      pkix.Name{CommonName: "eq"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
@@ -51,9 +51,9 @@ func tlspair(t testing.TB) (server, client *tls.Config) {
 	server = &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}},
-		NextProtos:   []string{"egq"},
+		NextProtos:   []string{"eq"},
 	}
-	client = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: "127.0.0.1", NextProtos: []string{"egq"}}
+	client = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: "127.0.0.1", NextProtos: []string{"eq"}}
 	return server, client
 }
 
@@ -84,7 +84,7 @@ var transports = []transport{
 	{
 		name: "unix",
 		client: func(t testing.TB, b *Broker) *Client {
-			path := filepath.Join(t.TempDir(), "egq.sock")
+			path := filepath.Join(t.TempDir(), "eq.sock")
 			serve(t, b, testx.MustT(ListenUnix(path))(t))
 			return NewUnix(path)
 		},
@@ -377,7 +377,7 @@ func TestTransportSessions(t *testing.T) {
 		require.NoError(t, b.Create(ctx, "t"))
 		c := NewMemory(b)
 		defer c.Close()
-		sub := &protocol.Sub{Pattern: TopicID("t"), Options: marshal(&egqpb.SubscribeOptions{Channel: "c"})}
+		sub := &protocol.Sub{Pattern: TopicID("t"), Options: marshal(&eqpb.SubscribeOptions{Channel: "c"})}
 		_ = testx.MustT(c.roundtrip(ctx, sub))(t)
 		_, err := c.roundtrip(ctx, sub)
 		require.ErrorIs(t, err, ErrInvalid)

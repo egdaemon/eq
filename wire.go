@@ -1,12 +1,12 @@
-package egq
+package eq
 
 import (
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
-	"github.com/egdaemon/egq/protocol"
+	"github.com/egdaemon/eq/eqpb"
+	"github.com/egdaemon/eq/protocol"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
@@ -90,13 +90,13 @@ func unmarshal[T any, P interface {
 }
 
 // topicoptionsof copies the options received on the wire.
-func topicoptionsof(o *egqpb.TopicOptions) TopicOption {
-	return func(dst *egqpb.TopicOptions) {
+func topicoptionsof(o *eqpb.TopicOptions) TopicOption {
+	return func(dst *eqpb.TopicOptions) {
 		proto.Merge(dst, o)
 	}
 }
 
-// field numbers of the options encoded on every message, see egqpb.PublishOptions and egqpb.Delivery.
+// field numbers of the options encoded on every message, see eqpb.PublishOptions and eqpb.Delivery.
 // they're encoded and decoded with protowire so no message is allocated.
 const (
 	publishDelay     protowire.Number = 1
@@ -139,12 +139,12 @@ func nextvarint(b []byte) (num protowire.Number, v uint64, rest []byte, ok bool,
 	return 0, 0, nil, false, nil
 }
 
-// appendpublishoptions encodes egqpb.PublishOptions.
+// appendpublishoptions encodes eqpb.PublishOptions.
 func appendpublishoptions(b []byte, delay time.Duration) []byte {
 	return appendvarint(b, publishDelay, uint64(delay))
 }
 
-// decodepublishoptions decodes egqpb.PublishOptions.
+// decodepublishoptions decodes eqpb.PublishOptions.
 func decodepublishoptions(b []byte) (delay time.Duration, err error) {
 	for {
 		num, v, rest, ok, err := nextvarint(b)
@@ -158,13 +158,13 @@ func decodepublishoptions(b []byte) (delay time.Duration, err error) {
 	}
 }
 
-// appenddelivery encodes egqpb.Delivery.
+// appenddelivery encodes eqpb.Delivery.
 func appenddelivery(b []byte, ts int64, attempts uint32) []byte {
 	b = appendvarint(b, deliveryTs, uint64(ts))
 	return appendvarint(b, deliveryAttempts, uint64(attempts))
 }
 
-// decodedelivery decodes egqpb.Delivery.
+// decodedelivery decodes eqpb.Delivery.
 func decodedelivery(b []byte) (ts int64, attempts uint32, err error) {
 	for {
 		num, v, rest, ok, err := nextvarint(b)

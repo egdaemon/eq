@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"encoding/binary"
@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/eq/eqpb"
 	"github.com/zeebo/xxh3"
 	"google.golang.org/protobuf/proto"
 )
@@ -28,18 +28,18 @@ const (
 )
 
 // TopicOption configures a topic.
-type TopicOption func(*egqpb.TopicOptions)
+type TopicOption func(*eqpb.TopicOptions)
 
 // TopicOptionBuckets the number of logs each window of the topic is spread across, between 1 and MaxBuckets.
 func TopicOptionBuckets(n uint32) TopicOption {
-	return func(o *egqpb.TopicOptions) {
+	return func(o *eqpb.TopicOptions) {
 		o.Buckets = n
 	}
 }
 
 // TopicOptionInflightTimeout how long a delivered message may go unacknowledged before it is delivered again.
 func TopicOptionInflightTimeout(d time.Duration) TopicOption {
-	return func(o *egqpb.TopicOptions) {
+	return func(o *eqpb.TopicOptions) {
 		o.InflightTimeoutNs = int64(d)
 	}
 }
@@ -48,13 +48,13 @@ func TopicOptionInflightTimeout(d time.Duration) TopicOption {
 // have been written to it. until then the messages survive the process crashing but may be lost if the
 // operating system does. SyncNever leaves writeback to the operating system entirely.
 func TopicOptionSyncEvery(n uint32) TopicOption {
-	return func(o *egqpb.TopicOptions) {
+	return func(o *eqpb.TopicOptions) {
 		o.SyncEvery = n
 	}
 }
 
-func topicoptions(options ...TopicOption) *egqpb.TopicOptions {
-	o := &egqpb.TopicOptions{}
+func topicoptions(options ...TopicOption) *eqpb.TopicOptions {
+	o := &eqpb.TopicOptions{}
 	for _, opt := range options {
 		opt(o)
 	}
@@ -62,7 +62,7 @@ func topicoptions(options ...TopicOption) *egqpb.TopicOptions {
 	return normalizetopic(o)
 }
 
-func normalizetopic(o *egqpb.TopicOptions) *egqpb.TopicOptions {
+func normalizetopic(o *eqpb.TopicOptions) *eqpb.TopicOptions {
 	if o.Buckets == 0 {
 		o.Buckets = DefaultBuckets
 	}
@@ -78,7 +78,7 @@ func normalizetopic(o *egqpb.TopicOptions) *egqpb.TopicOptions {
 	return o
 }
 
-func validatetopic(name string, o *egqpb.TopicOptions) error {
+func validatetopic(name string, o *eqpb.TopicOptions) error {
 	if name == "" {
 		return fmt.Errorf("%w: topic name is required", ErrInvalid)
 	}
@@ -92,7 +92,7 @@ func validatetopic(name string, o *egqpb.TopicOptions) error {
 
 const topicoptionsfile = "topic.pb"
 
-func writetopicoptions(dir string, o *egqpb.TopicOptions) error {
+func writetopicoptions(dir string, o *eqpb.TopicOptions) error {
 	encoded, err := proto.Marshal(o)
 	if err != nil {
 		return err
@@ -101,13 +101,13 @@ func writetopicoptions(dir string, o *egqpb.TopicOptions) error {
 	return writeatomic(filepath.Join(dir, topicoptionsfile), encoded)
 }
 
-func readtopicoptions(dir string) (*egqpb.TopicOptions, error) {
+func readtopicoptions(dir string) (*eqpb.TopicOptions, error) {
 	encoded, err := os.ReadFile(filepath.Join(dir, topicoptionsfile))
 	if err != nil {
 		return nil, err
 	}
 
-	o := &egqpb.TopicOptions{}
+	o := &eqpb.TopicOptions{}
 	if err := proto.Unmarshal(encoded, o); err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ type topic struct {
 
 	// mu guards everything below; appends are serialized by it.
 	mu      sync.Mutex
-	options *egqpb.TopicOptions
+	options *eqpb.TopicOptions
 	// committed size of every log by window then bucket, readers never read past it.
 	segments map[int64][]int64
 	// sizes of the logs when the topic was opened, after recovering them. channel state saved

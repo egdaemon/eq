@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"io"

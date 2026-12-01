@@ -1,11 +1,11 @@
-// Package protocol implements the binary wire protocol spoken between egq clients and brokers.
+// Package protocol implements the binary wire protocol spoken between eq clients and brokers.
 //
 // every frame is a header followed by its payload:
 //
 //	opcode: uint8
 //	length: uint32 big-endian, the byte length of the payload.
 //
-// integers are big-endian. options are opaque to this package; egq encodes them as protobuf messages.
+// integers are big-endian. options are opaque to this package; eq encodes them as protobuf messages.
 package protocol
 
 import (

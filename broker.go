@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/eq/eqpb"
 )
 
 // DefaultFlush is how often channels write their position to disk.
@@ -217,7 +217,7 @@ func (b *Broker) Replace(ctx context.Context, old, name string, options ...Topic
 	return nil
 }
 
-func (b *Broker) replace(t *topic, name string, o *egqpb.TopicOptions) (*topic, error) {
+func (b *Broker) replace(t *topic, name string, o *eqpb.TopicOptions) (*topic, error) {
 	dir := b.topicdir(name)
 	if dir != t.dir {
 		if err := os.Rename(t.dir, dir); err != nil {

@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"bytes"
@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
-	"github.com/egdaemon/egq/internal/testx"
+	"github.com/egdaemon/eq/eqpb"
+	"github.com/egdaemon/eq/internal/testx"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -50,7 +50,7 @@ func TestRecord(t *testing.T) {
 func TestRecordLayout(t *testing.T) {
 	t.Run("metadata is protobuf compatible", func(t *testing.T) {
 		for _, r := range []record{{}, {ts: 1}, {delay: 2}, {ts: time.Now().UnixNano(), delay: int64(time.Hour)}, {ts: -1, delay: -5}} {
-			expected := testx.MustT(proto.Marshal(&egqpb.RecordMeta{TsNs: r.ts, DelayNs: r.delay}))(t)
+			expected := testx.MustT(proto.Marshal(&eqpb.RecordMeta{TsNs: r.ts, DelayNs: r.delay}))(t)
 			require.True(t, bytes.Equal(expected, appendmeta(nil, r)), "%v", r)
 
 			var decoded record

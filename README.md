@@ -1,11 +1,11 @@
-# egq
+# eq
 
 An embeddable, durable pub/sub queue for Go. A broker stores messages in append-only logs on local
 disk and delivers them to consumers in-process or over QUIC, unix sockets or in-memory pipes, using
 the same API.
 
 ```
-go get github.com/egdaemon/egq
+go get github.com/egdaemon/eq
 ```
 
 - **Durable:** messages are written to disk before `Publish` returns, with configurable fsync frequency.
@@ -29,7 +29,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/egdaemon/egq"
+	"github.com/egdaemon/eq"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -38,19 +38,19 @@ func main() {
 	defer done()
 
 	// the broker stores topics under the directory.
-	b, err := egq.New("/var/lib/myapp/queue")
+	b, err := eq.New("/var/lib/myapp/queue")
 	if err != nil {
 		log.Fatalln(err)
 	}
 	defer b.Close()
 
 	// fsync each bucket's log every 100 messages instead of every message.
-	if err := b.Create(ctx, "jobs", egq.TopicOptionSyncEvery(100), egq.TopicOptionInflightTimeout(time.Minute)); err != nil {
+	if err := b.Create(ctx, "jobs", eq.TopicOptionSyncEvery(100), eq.TopicOptionInflightTimeout(time.Minute)); err != nil {
 		log.Fatalln(err)
 	}
 
 	// optionally expose it to other processes.
-	l, err := egq.ListenUnix("/run/myapp/queue.sock")
+	l, err := eq.ListenUnix("/run/myapp/queue.sock")
 	if err != nil {
 		log.Fatalln(err)
 	}
@@ -62,26 +62,26 @@ func main() {
 
 	// consume in process until ctx is done, the broker itself is a Consumer.
 	g.Go(func() error {
-		return b.Connect(ctx, "jobs", "workers", egq.HandlerFunc(func(ctx context.Context, m *egq.Message) error {
+		return b.Connect(ctx, "jobs", "workers", eq.HandlerFunc(func(ctx context.Context, m *eq.Message) error {
 			fmt.Printf("job %s attempt %d: %s\n", m.ID, m.Attempts, m.Body)
 			return nil // nil acks, an error redelivers after the inflight timeout.
-		}), egq.ConsumerOptionMaxInFlight(8))
+		}), eq.ConsumerOptionMaxInFlight(8))
 	})
 
 	// publish over the socket, as another process would.
 	g.Go(func() error {
-		c := egq.NewUnix("/run/myapp/queue.sock")
+		c := eq.NewUnix("/run/myapp/queue.sock")
 		defer c.Close()
 
 		// zero copy, the slice is written directly.
 		if err := c.Publish(ctx, "jobs", []byte("resize image 42")); err != nil {
 			return err
 		}
-		if err := c.Publish(ctx, "jobs", []byte("send digest"), egq.OptionDelay(5*time.Second)); err != nil {
+		if err := c.Publish(ctx, "jobs", []byte("send digest"), eq.OptionDelay(5*time.Second)); err != nil {
 			return err
 		}
 
-		// from any io.Reader, read into a pooled buffer up to egq.MaxBody bytes.
+		// from any io.Reader, read into a pooled buffer up to eq.MaxBody bytes.
 		f, err := os.Open("/etc/myapp/job.json")
 		if err != nil {
 			return err
@@ -175,14 +175,14 @@ frame. The `protocol` package can be used on its own.
 
 ## Development
 
-egq is a separate module nested in the eg repository, listed in its `go.work`. It doesn't import
+eq is a separate module nested in the eg repository, listed in its `go.work`. It doesn't import
 anything from eg.
 
 ```
 GOWORK=off go test -race ./...
 GOWORK=off go test -run '^$' -bench . ./...
-go generate ./...   # regenerate egqpb, requires protoc and protoc-gen-go
+go generate ./...   # regenerate eqpb, requires protoc and protoc-gen-go
 ```
 
-The eg workspace is vendored, so egq's dependency versions must match eg's `go.mod`. Run
+The eg workspace is vendored, so eq's dependency versions must match eg's `go.mod`. Run
 `go work vendor` from the eg root after changing them.

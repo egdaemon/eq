@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"container/heap"
@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/eq/eqpb"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -129,7 +129,7 @@ func (c *channel) load() error {
 		return err
 	}
 
-	state := &egqpb.ChannelState{}
+	state := &eqpb.ChannelState{}
 	if err := proto.Unmarshal(encoded, state); err != nil {
 		return err
 	}
@@ -159,15 +159,15 @@ func (c *channel) load() error {
 	return nil
 }
 
-func (c *channel) snapshot() *egqpb.ChannelState {
-	state := &egqpb.ChannelState{
+func (c *channel) snapshot() *eqpb.ChannelState {
+	state := &eqpb.ChannelState{
 		WindowMs: c.window,
 		Offsets:  append([]int64(nil), c.offsets...),
-		Pending:  make([]*egqpb.Pending, 0, len(c.queue)),
+		Pending:  make([]*eqpb.Pending, 0, len(c.queue)),
 	}
 
 	for _, e := range c.queue {
-		state.Pending = append(state.Pending, &egqpb.Pending{
+		state.Pending = append(state.Pending, &eqpb.Pending{
 			Id:       e.id.Bytes(),
 			AtNs:     e.at.UnixNano(),
 			Attempts: e.attempts,

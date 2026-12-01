@@ -1,6 +1,6 @@
 //go:build !linux
 
-package egq
+package eq
 
 import "os"
 

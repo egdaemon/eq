@@ -1,4 +1,4 @@
-package egq
+package eq
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
-	"github.com/egdaemon/egq/protocol"
+	"github.com/egdaemon/eq/eqpb"
+	"github.com/egdaemon/eq/protocol"
 )
 
 // Client of a broker over any transport, see NewMemory, NewUnix and NewQUIC.
@@ -179,7 +179,7 @@ func (t *Client) Connect(ctx context.Context, topic, channel string, handler Han
 	r := protocol.NewReader(conn)
 	resp, err := exchange(conn, r, &protocol.Sub{
 		Pattern: TopicID(topic),
-		Options: marshal(&egqpb.SubscribeOptions{Channel: channel, MaxInFlight: o.maxInFlight}),
+		Options: marshal(&eqpb.SubscribeOptions{Channel: channel, MaxInFlight: o.maxInFlight}),
 	})
 	if ctx.Err() != nil {
 		return nil

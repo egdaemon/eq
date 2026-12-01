@@ -1,5 +1,5 @@
 //go:build race
 
-package egq
+package eq
 
 const raceenabled = true

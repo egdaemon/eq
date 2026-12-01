@@ -1,12 +1,12 @@
-package egq
+package eq
 
 import (
 	"bytes"
 	"testing"
 	"time"
 
-	"github.com/egdaemon/egq/egqpb"
-	"github.com/egdaemon/egq/internal/testx"
+	"github.com/egdaemon/eq/eqpb"
+	"github.com/egdaemon/eq/internal/testx"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -15,7 +15,7 @@ import (
 func TestWireOptions(t *testing.T) {
 	t.Run("publish options are protobuf compatible", func(t *testing.T) {
 		for _, delay := range []time.Duration{0, 1, time.Hour, -time.Second} {
-			expected := testx.MustT(proto.Marshal(&egqpb.PublishOptions{DelayNs: int64(delay)}))(t)
+			expected := testx.MustT(proto.Marshal(&eqpb.PublishOptions{DelayNs: int64(delay)}))(t)
 			require.True(t, bytes.Equal(expected, appendpublishoptions(nil, delay)), "%v", delay)
 			require.Equal(t, delay, testx.MustT(decodepublishoptions(expected))(t))
 		}
@@ -26,7 +26,7 @@ func TestWireOptions(t *testing.T) {
 			ts       int64
 			attempts uint32
 		}{{0, 0}, {1, 1}, {time.Now().UnixNano(), 7}, {-5, 1<<32 - 1}} {
-			expected := testx.MustT(proto.Marshal(&egqpb.Delivery{TsNs: c.ts, Attempts: c.attempts}))(t)
+			expected := testx.MustT(proto.Marshal(&eqpb.Delivery{TsNs: c.ts, Attempts: c.attempts}))(t)
 			require.True(t, bytes.Equal(expected, appenddelivery(nil, c.ts, c.attempts)), "%v", c)
 
 			ts, attempts, err := decodedelivery(expected)
