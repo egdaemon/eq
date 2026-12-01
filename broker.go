@@ -278,6 +278,9 @@ func consume(ctx context.Context, c *channel, handler Handler, max uint32) error
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+
 	slots := make(chan struct{}, max)
 	for {
 		select {
@@ -286,7 +289,7 @@ func consume(ctx context.Context, c *channel, handler Handler, max uint32) error
 			return nil
 		}
 
-		m, err := c.next(ctx)
+		m, err := c.next(ctx, timer)
 		if ctx.Err() != nil {
 			return nil
 		}

@@ -62,19 +62,22 @@ func parsesegname(name string) (k segkey, ok bool) {
 }
 
 func encoderecord(r *egqpb.Record) ([]byte, error) {
-	encoded, err := proto.Marshal(r)
+	// marshal directly after space reserved for the header, avoiding a second copy of the body.
+	// sizing the record caches its size for the marshal.
+	n := proto.Size(r)
+	buf, err := proto.MarshalOptions{UseCachedSize: true}.MarshalAppend(make([]byte, recordHeader, recordHeader+n), r)
 	if err != nil {
 		return nil, err
 	}
 
+	encoded := buf[recordHeader:]
 	if len(encoded) > MaxRecord {
 		return nil, fmt.Errorf("record of %d bytes exceeds the maximum of %d", len(encoded), MaxRecord)
 	}
 
-	buf := make([]byte, recordHeader, recordHeader+len(encoded))
 	binary.BigEndian.PutUint32(buf[0:4], uint32(len(encoded)))
 	binary.BigEndian.PutUint32(buf[4:8], crc32.Checksum(encoded, crctable))
-	return append(buf, encoded...), nil
+	return buf, nil
 }
 
 // readrecord at the offset, returning the record and its total encoded size.

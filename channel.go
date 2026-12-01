@@ -69,6 +69,8 @@ type channel struct {
 	window  int64
 	offsets []int64
 	peeked  []*peeked
+	// sizes is scratch space for the sizes of the window being read.
+	sizes   []int64
 	pending map[ID]*entry
 	queue   schedule
 	notify  chan struct{}
@@ -224,11 +226,9 @@ func (c *channel) message(id ID, rec *egqpb.Record, attempts uint32) Message {
 }
 
 // next blocks until a message is ready for delivery, the message is in flight once returned:
-// it is delivered again unless it is acknowledged before the topic's inflight timeout.
-func (c *channel) next(ctx context.Context) (Message, error) {
-	timer := time.NewTimer(time.Hour)
-	defer timer.Stop()
-
+// it is delivered again unless it is acknowledged before the topic's inflight timeout. the timer
+// is owned by the caller and reused across calls to wait for delayed and expired messages.
+func (c *channel) next(ctx context.Context, timer *time.Timer) (Message, error) {
 	for {
 		c.mu.Lock()
 		if c.closed {
@@ -302,7 +302,8 @@ func (c *channel) next(ctx context.Context) (Message, error) {
 // that has been published. the caller must hold mu.
 func (c *channel) advance() (id ID, rec *egqpb.Record, ok bool, err error) {
 	for {
-		sizes := c.t.segment(c.window)
+		c.sizes = c.t.segment(c.window, c.sizes)
+		sizes := c.sizes
 
 		best := -1
 		for b, size := range sizes {
@@ -346,7 +347,7 @@ func (c *channel) advance() (id ID, rec *egqpb.Record, ok bool, err error) {
 
 		// the window is complete now that it has a successor, make sure nothing was appended
 		// to it since its sizes were read.
-		if exhausted(c.offsets, c.t.segment(c.window)) {
+		if c.sizes = c.t.segment(c.window, c.sizes); exhausted(c.offsets, c.sizes) {
 			c.window, c.offsets, c.peeked = next, nil, nil
 			c.dirty = true
 		}

@@ -231,7 +231,8 @@ func (t *delivery) run(ctx context.Context, s *session) error {
 			}
 		}
 
-		m, err := t.c.next(ctx)
+		// the timer is idle between waiting for a slot and the next message, so they share it.
+		m, err := t.c.next(ctx, timer)
 		if ctx.Err() != nil {
 			// the message was claimed as the session ended, give it back.
 			if err == nil {

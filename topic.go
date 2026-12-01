@@ -136,8 +136,8 @@ type topic struct {
 	// mu guards everything below; appends are serialized by it.
 	mu      sync.Mutex
 	options *egqpb.TopicOptions
-	// committed size of every log, readers never read past it.
-	sizes map[segkey]int64
+	// committed size of every log by window then bucket, readers never read past it.
+	segments map[int64][]int64
 	// windows with at least one log, ascending. the last is the head, the only window written to.
 	windows []int64
 	// timestamp of the last record written, timestamps strictly increase.
@@ -169,7 +169,7 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 		dir:      dir,
 		flush:    flush,
 		options:  options,
-		sizes:    sizes,
+		segments: make(map[int64][]int64),
 		writers:  make(map[segkey]*os.File),
 		readers:  make(map[segkey]*os.File),
 		notify:   make(chan struct{}),
@@ -177,12 +177,14 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 		done:     make(chan struct{}),
 	}
 
-	for k := range sizes {
-		if _, found := slices.BinarySearch(t.windows, k.window); !found {
-			t.windows = append(t.windows, k.window)
-			slices.Sort(t.windows)
-		}
+	for k, size := range sizes {
+		t.setsize(k, size)
 	}
+
+	for window := range t.segments {
+		t.windows = append(t.windows, window)
+	}
+	slices.Sort(t.windows)
 
 	// only the head window is ever written to, so only its logs can hold a torn record.
 	if head, ok := t.head(); ok {
@@ -196,7 +198,7 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 				return nil, fmt.Errorf("topic %q: recover %d.%d: %w", name, k.window, k.bucket, err)
 			}
 
-			t.sizes[k] = size
+			t.setsize(k, size)
 			t.last = max(t.last, last)
 		}
 	}
@@ -251,7 +253,7 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 		return ID{}, err
 	}
 
-	offset := t.sizes[k]
+	offset := t.size(k)
 	if _, err := w.WriteAt(encoded, offset); err != nil {
 		return ID{}, err
 	}
@@ -263,7 +265,7 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 	}
 
 	t.last = ts
-	t.sizes[k] = offset + int64(len(encoded))
+	t.setsize(k, offset+int64(len(encoded)))
 	if head, ok := t.head(); !ok || head < k.window {
 		t.windows = append(t.windows, k.window)
 	}
@@ -301,24 +303,29 @@ func (t *topic) writer(k segkey) (*os.File, error) {
 	return w, nil
 }
 
-// segment the committed sizes of the logs of the window, indexed by bucket.
-func (t *topic) segment(window int64) []int64 {
+// segment copies the committed sizes of the logs of the window into dst, indexed by bucket.
+func (t *topic) segment(window int64, dst []int64) []int64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return append(dst[:0], t.segments[window]...)
+}
 
-	var sizes []int64
-	for k, size := range t.sizes {
-		if k.window != window {
-			continue
-		}
-
-		if int(k.bucket) >= len(sizes) {
-			sizes = append(sizes, make([]int64, int(k.bucket)+1-len(sizes))...)
-		}
-		sizes[k.bucket] = size
+// size of the log, the caller must hold mu.
+func (t *topic) size(k segkey) int64 {
+	if sizes := t.segments[k.window]; int(k.bucket) < len(sizes) {
+		return sizes[k.bucket]
 	}
+	return 0
+}
 
-	return sizes
+// setsize of the log, the caller must hold mu.
+func (t *topic) setsize(k segkey, n int64) {
+	sizes := t.segments[k.window]
+	if int(k.bucket) >= len(sizes) {
+		sizes = append(sizes, make([]int64, int(k.bucket)+1-len(sizes))...)
+	}
+	sizes[k.bucket] = n
+	t.segments[k.window] = sizes
 }
 
 // after the first window after the given one. a window is only written to while it is the head,
@@ -347,7 +354,7 @@ func (t *topic) read(k segkey, offset int64) (*egqpb.Record, int64, error) {
 		return nil, 0, ErrTopicClosed
 	}
 
-	if offset >= t.sizes[k] {
+	if offset >= t.size(k) {
 		t.mu.Unlock()
 		return nil, 0, fmt.Errorf("%w: offset %d beyond the log %d.%d", ErrNotFound, offset, k.window, k.bucket)
 	}
