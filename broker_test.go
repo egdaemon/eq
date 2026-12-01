@@ -466,7 +466,7 @@ func TestBrokerSync(t *testing.T) {
 		var expected uint64
 		for bucket, n := range perbucket {
 			expected += uint64(n / 3)
-			require.Equal(t, uint32(n%3), tp.unsynced[segkey{window: now.Truncate(Window).UnixMilli(), bucket: bucket}])
+			require.Equal(t, uint32(n%3), tp.writers[bucket].unsynced)
 		}
 		require.Equal(t, expected, syncs(t, b, "t"))
 	})
@@ -486,11 +486,16 @@ func TestBrokerSync(t *testing.T) {
 		publish(t, b, "t", 20)
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
 		require.Zero(t, tp.syncs)
-		logs := uint64(len(tp.unsynced))
+		var logs uint64
+		for _, w := range tp.writers {
+			if w != nil && w.unsynced > 0 {
+				logs++
+			}
+		}
 		require.Greater(t, logs, uint64(1))
 		require.NoError(t, tp.close())
 		require.Equal(t, logs, tp.syncs)
-		require.Empty(t, tp.unsynced)
+		require.Empty(t, tp.writers)
 	})
 
 	t.Run("logs of a completed window are synced", func(t *testing.T) {

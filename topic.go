@@ -163,11 +163,12 @@ type topic struct {
 	windows []int64
 	// timestamp of the last record written, timestamps strictly increase.
 	last int64
-	// messages written to each log since it was last fsynced.
-	unsynced map[segkey]uint32
 	// number of times a log was fsynced, for tests.
 	syncs uint64
-	writers  map[segkey]*os.File
+	// window the writers belong to, only the head window is ever written to.
+	writing int64
+	// open logs of the window being written, indexed by bucket.
+	writers  []*logwriter
 	readers  map[segkey]*os.File
 	notify   chan struct{}
 	channels map[string]*channel
@@ -193,9 +194,7 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 		flush:    flush,
 		options:  options,
 		segments: make(map[int64][]int64),
-		writers:  make(map[segkey]*os.File),
 		readers:  make(map[segkey]*os.File),
-		unsynced: make(map[segkey]uint32),
 		notify:   make(chan struct{}),
 		channels: make(map[string]*channel),
 		done:     make(chan struct{}),
@@ -279,7 +278,7 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 	}
 
 	offset := t.size(k)
-	n, err := writerecord(w, offset, rec)
+	n, err := writerecord(w.f, offset, rec)
 	if err != nil {
 		return ID{}, err
 	}
@@ -287,8 +286,8 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 	t.last = ts
 	t.setsize(k, offset+n)
 	if t.options.SyncEvery != SyncNever {
-		if t.unsynced[k]++; t.unsynced[k] >= t.options.SyncEvery {
-			if err := t.sync(k, w); err != nil {
+		if w.unsynced++; w.unsynced >= t.options.SyncEvery {
+			if err := t.sync(w); err != nil {
 				return ID{}, err
 			}
 		}
@@ -303,28 +302,25 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 	return NewID(windowID(k.window), k.bucket, offset), nil
 }
 
-// writer for the log, writers of previous windows are closed since they'll never be written again.
-func (t *topic) writer(k segkey) (*os.File, error) {
-	if w, ok := t.writers[k]; ok {
-		return w, nil
+// logwriter is an open log of the window being written.
+type logwriter struct {
+	f *os.File
+	// messages written since the log was last fsynced.
+	unsynced uint32
+}
+
+// writer for the log. when writing moves to a new window the logs of the previous one are synced
+// and closed, they'll never be written again.
+func (t *topic) writer(k segkey) (*logwriter, error) {
+	if k.window != t.writing {
+		if err := t.closewriters(); err != nil {
+			return nil, err
+		}
+		t.writing = k.window
 	}
 
-	// logs of previous windows are complete, sync what remains of them before closing.
-	var errs []error
-	for wk, w := range t.writers {
-		if wk.window >= k.window {
-			continue
-		}
-
-		if t.unsynced[wk] > 0 {
-			errs = append(errs, t.sync(wk, w))
-		}
-		errs = append(errs, w.Close())
-		delete(t.writers, wk)
-	}
-
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
+	if int(k.bucket) < len(t.writers) && t.writers[k.bucket] != nil {
+		return t.writers[k.bucket], nil
 	}
 
 	path := segpath(t.dir, k)
@@ -332,20 +328,42 @@ func (t *topic) writer(k segkey) (*os.File, error) {
 		return nil, err
 	}
 
-	w, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
 
-	t.writers[k] = w
+	if int(k.bucket) >= len(t.writers) {
+		t.writers = append(t.writers, make([]*logwriter, int(k.bucket)+1-len(t.writers))...)
+	}
+	w := &logwriter{f: f}
+	t.writers[k.bucket] = w
 	return w, nil
 }
 
+// closewriters syncs the logs with unsynced messages and closes them, the caller must hold mu.
+func (t *topic) closewriters() error {
+	var errs []error
+	for _, w := range t.writers {
+		if w == nil {
+			continue
+		}
+
+		if w.unsynced > 0 {
+			errs = append(errs, t.sync(w))
+		}
+		errs = append(errs, w.f.Close())
+	}
+	t.writers = t.writers[:0]
+
+	return errors.Join(errs...)
+}
+
 // sync the log, the caller must hold mu.
-func (t *topic) sync(k segkey, w *os.File) error {
-	delete(t.unsynced, k)
+func (t *topic) sync(w *logwriter) error {
+	w.unsynced = 0
 	t.syncs++
-	return w.Sync()
+	return w.f.Sync()
 }
 
 // segment copies the committed sizes of the logs of the window into dst, indexed by bucket.
@@ -477,14 +495,7 @@ func (t *topic) close() error {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for k, f := range t.writers {
-		if t.unsynced[k] > 0 {
-			errs = append(errs, t.sync(k, f))
-		}
-	}
-	for _, f := range t.writers {
-		errs = append(errs, f.Close())
-	}
+	errs = append(errs, t.closewriters())
 	for _, f := range t.readers {
 		errs = append(errs, f.Close())
 	}
