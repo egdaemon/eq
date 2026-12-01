@@ -3,9 +3,11 @@ package egq
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/egdaemon/eg/egq/egqpb"
 	"github.com/egdaemon/eg/egq/protocol"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -91,5 +93,90 @@ func unmarshal[T any, P interface {
 func topicoptionsof(o *egqpb.TopicOptions) TopicOption {
 	return func(dst *egqpb.TopicOptions) {
 		proto.Merge(dst, o)
+	}
+}
+
+// field numbers of the options encoded on every message, see egqpb.PublishOptions and egqpb.Delivery.
+// they're encoded and decoded with protowire so no message is allocated.
+const (
+	publishDelay     protowire.Number = 1
+	deliveryTs       protowire.Number = 1
+	deliveryAttempts protowire.Number = 2
+)
+
+func appendvarint(b []byte, num protowire.Number, v uint64) []byte {
+	if v == 0 {
+		return b
+	}
+	b = protowire.AppendTag(b, num, protowire.VarintType)
+	return protowire.AppendVarint(b, v)
+}
+
+// nextvarint consumes fields from b until a varint field, skipping any other field. ok is false
+// once b is exhausted.
+func nextvarint(b []byte) (num protowire.Number, v uint64, rest []byte, ok bool, err error) {
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return 0, 0, nil, false, fmt.Errorf("%w: options: %w", ErrInvalid, protowire.ParseError(n))
+		}
+		b = b[n:]
+
+		if typ == protowire.VarintType {
+			v, n := protowire.ConsumeVarint(b)
+			if n < 0 {
+				return 0, 0, nil, false, fmt.Errorf("%w: options: %w", ErrInvalid, protowire.ParseError(n))
+			}
+			return num, v, b[n:], true, nil
+		}
+
+		if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
+			return 0, 0, nil, false, fmt.Errorf("%w: options: %w", ErrInvalid, protowire.ParseError(n))
+		}
+		b = b[n:]
+	}
+
+	return 0, 0, nil, false, nil
+}
+
+// appendpublishoptions encodes egqpb.PublishOptions.
+func appendpublishoptions(b []byte, delay time.Duration) []byte {
+	return appendvarint(b, publishDelay, uint64(delay))
+}
+
+// decodepublishoptions decodes egqpb.PublishOptions.
+func decodepublishoptions(b []byte) (delay time.Duration, err error) {
+	for {
+		num, v, rest, ok, err := nextvarint(b)
+		if err != nil || !ok {
+			return delay, err
+		}
+		if num == publishDelay {
+			delay = time.Duration(int64(v))
+		}
+		b = rest
+	}
+}
+
+// appenddelivery encodes egqpb.Delivery.
+func appenddelivery(b []byte, ts int64, attempts uint32) []byte {
+	b = appendvarint(b, deliveryTs, uint64(ts))
+	return appendvarint(b, deliveryAttempts, uint64(attempts))
+}
+
+// decodedelivery decodes egqpb.Delivery.
+func decodedelivery(b []byte) (ts int64, attempts uint32, err error) {
+	for {
+		num, v, rest, ok, err := nextvarint(b)
+		if err != nil || !ok {
+			return ts, attempts, err
+		}
+		switch num {
+		case deliveryTs:
+			ts = int64(v)
+		case deliveryAttempts:
+			attempts = uint32(v)
+		}
+		b = rest
 	}
 }

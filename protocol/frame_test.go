@@ -212,3 +212,89 @@ func TestWriteFlushes(t *testing.T) {
 	require.NoError(t, protocol.Write(&w, &protocol.Ack{}))
 	require.Equal(t, 1, w.flushes)
 }
+
+func TestWriterReader(t *testing.T) {
+	frames := []protocol.Frame{
+		&protocol.Pub{Topic: id(1), Options: []byte{1}, Body: []byte("small")},
+		&protocol.Pub{Topic: id(1), Body: bytes.Repeat([]byte("l"), protocol.VectorThreshold)},
+		&protocol.Msg{ID: id(2), Topic: id(3), Body: bytes.Repeat([]byte("m"), protocol.VectorThreshold+1), Options: []byte{2}},
+		&protocol.Ack{ID: id(4)},
+		&protocol.OK{Payload: []byte("ok")},
+		&protocol.Err{Code: 1, Message: "e"},
+		&protocol.Create{Topic: "t"},
+	}
+
+	t.Run("writer reuse encodes identically", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := protocol.NewWriter(&buf)
+		var expected []byte
+		for range 3 {
+			for _, f := range frames {
+				require.NoError(t, w.Write(f))
+				expected = append(expected, testx(protocol.Encode(f))(t)...)
+			}
+		}
+		require.Equal(t, expected, buf.Bytes())
+	})
+
+	t.Run("reused frames are only valid until the next read", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, protocol.Write(&buf, &protocol.Ack{ID: id(1)}))
+		require.NoError(t, protocol.Write(&buf, &protocol.Ack{ID: id(2)}))
+
+		r := protocol.NewReader(&buf)
+		first := testx(r.Read())(t)
+		require.Equal(t, id(1), first.(*protocol.Ack).ID)
+		second := testx(r.Read())(t)
+		require.Same(t, first, second)
+		require.Equal(t, id(2), second.(*protocol.Ack).ID)
+	})
+
+	t.Run("payloads are retained without reuse", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, protocol.Write(&buf, &protocol.OK{Payload: []byte("one")}))
+		require.NoError(t, protocol.Write(&buf, &protocol.OK{Payload: []byte("two")}))
+
+		r := protocol.NewReader(&buf)
+		one := testx(r.Read())(t).(*protocol.OK).Payload
+		_ = testx(r.Read())(t)
+		require.Equal(t, "one", string(one))
+	})
+
+	t.Run("payloads are overwritten with reuse", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, protocol.Write(&buf, &protocol.OK{Payload: []byte("one")}))
+		require.NoError(t, protocol.Write(&buf, &protocol.OK{Payload: []byte("two")}))
+
+		r := protocol.NewReader(&buf).Reuse()
+		one := testx(r.Read())(t).(*protocol.OK).Payload
+		_ = testx(r.Read())(t)
+		require.Equal(t, "two", string(one))
+	})
+
+	t.Run("steady state allocates nothing", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := protocol.NewWriter(&buf)
+		r := protocol.NewReader(&buf).Reuse()
+		pub := &protocol.Pub{Topic: id(1), Options: []byte{1}, Body: bytes.Repeat([]byte("b"), 1024)}
+		msg := &protocol.Msg{ID: id(2), Body: bytes.Repeat([]byte("b"), protocol.VectorThreshold*2), Options: []byte{1}}
+
+		roundtrip := func() {
+			buf.Reset()
+			require.NoError(t, w.Write(pub))
+			require.NoError(t, w.Write(msg))
+			_ = testx(r.Read())(t)
+			_ = testx(r.Read())(t)
+		}
+		roundtrip()
+		require.Zero(t, testing.AllocsPerRun(100, roundtrip))
+	})
+}
+
+func testx[T any](v T, err error) func(testing.TB) T {
+	return func(t testing.TB) T {
+		t.Helper()
+		require.NoError(t, err)
+		return v
+	}
+}

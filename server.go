@@ -16,13 +16,20 @@ import (
 type session struct {
 	b    *Broker
 	conn io.ReadWriteCloser
-	wmu  sync.Mutex
+
+	// wmu serializes writes, they come from the session and its subscription.
+	wmu sync.Mutex
+	w   *protocol.Writer
+	ok  protocol.OK
+
+	// id of the last message published, the payload of its reply.
+	id ID
 }
 
 func (t *session) write(f protocol.Frame) error {
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
-	return protocol.Write(t.conn, f)
+	return t.w.Write(f)
 }
 
 func (t *session) reply(payload []byte, err error) error {
@@ -30,7 +37,10 @@ func (t *session) reply(payload []byte, err error) error {
 		return t.write(errframe(err))
 	}
 
-	return t.write(&protocol.OK{Payload: payload})
+	t.wmu.Lock()
+	defer t.wmu.Unlock()
+	t.ok.Payload = payload
+	return t.w.Write(&t.ok)
 }
 
 // ServeConn serves a single session until the stream ends or the context is done, the stream is
@@ -45,7 +55,7 @@ func (b *Broker) ServeConn(ctx context.Context, conn io.ReadWriteCloser) error {
 	stop := context.AfterFunc(ctx, closeconn)
 	defer stop()
 
-	s := &session{b: b, conn: conn}
+	s := &session{b: b, conn: conn, w: protocol.NewWriter(conn)}
 	var (
 		wg  sync.WaitGroup
 		sub *delivery
@@ -53,7 +63,8 @@ func (b *Broker) ServeConn(ctx context.Context, conn io.ReadWriteCloser) error {
 	defer wg.Wait()
 	defer cancel()
 
-	r := protocol.NewReader(conn)
+	// requests are handled before the next is read, so the payload buffer is reused.
+	r := protocol.NewReader(conn).Reuse()
 	for {
 		f, err := r.Read()
 		if ctx.Err() != nil || errors.Is(err, io.EOF) {
@@ -107,18 +118,17 @@ func (b *Broker) ServeConn(ctx context.Context, conn io.ReadWriteCloser) error {
 	}
 }
 
-func (t *session) publish(f *protocol.Pub) ([]byte, error) {
-	opts, err := unmarshal[egqpb.PublishOptions](f.Options)
+func (t *session) publish(f *protocol.Pub) (_ []byte, err error) {
+	delay, err := decodepublishoptions(f.Options)
 	if err != nil {
 		return nil, err
 	}
 
-	id, err := t.b.publish(f.Topic, pending{Message: Message{Body: f.Body}, delay: time.Duration(max(opts.DelayNs, 0))})
-	if err != nil {
+	if t.id, err = t.b.publish(f.Topic, pending{Message: Message{Body: f.Body}, delay: max(delay, 0)}); err != nil {
 		return nil, err
 	}
 
-	return id[:], nil
+	return t.id[:], nil
 }
 
 func (t *session) create(ctx context.Context, f *protocol.Create) error {
@@ -162,6 +172,10 @@ type delivery struct {
 	mu       sync.Mutex
 	inflight map[ID]time.Time
 	freed    chan struct{}
+
+	// reused for every message delivered.
+	msg     protocol.Msg
+	options []byte
 }
 
 func newdelivery(c *channel, topic [16]byte, max uint32) *delivery {
@@ -248,12 +262,10 @@ func (t *delivery) run(ctx context.Context, s *session) error {
 		t.inflight[m.ID] = time.Now().Add(t.c.t.inflightTimeout())
 		t.mu.Unlock()
 
-		err = s.write(&protocol.Msg{
-			ID:      m.ID,
-			Topic:   t.topic,
-			Body:    m.Body,
-			Options: marshal(&egqpb.Delivery{TsNs: m.Ts.UnixNano(), Attempts: m.Attempts}),
-		})
+		t.options = appenddelivery(t.options[:0], m.Ts.UnixNano(), m.Attempts)
+		t.msg = protocol.Msg{ID: m.ID, Topic: t.topic, Body: m.Body, Options: t.options}
+		err = s.write(&t.msg)
+		t.msg.Body = nil
 		if err != nil {
 			return err
 		}

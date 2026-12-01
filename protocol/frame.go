@@ -362,17 +362,22 @@ func (d *decoder) rest() []byte {
 
 // Encode the frame including its header.
 func Encode(f Frame) ([]byte, error) {
-	b, err := f.appendPayload(make([]byte, HeaderSize, 64))
+	return encode(make([]byte, 0, 64), f)
+}
+
+// encode the frame, appending it to dst.
+func encode(dst []byte, f Frame) ([]byte, error) {
+	b, err := f.appendPayload(append(dst, make([]byte, HeaderSize)...))
 	if err != nil {
 		return nil, err
 	}
 
-	if uint64(len(b)-HeaderSize) > 0xffffffff {
-		return nil, fmt.Errorf("%w: payload of %d bytes", ErrTooLarge, len(b)-HeaderSize)
+	if uint64(len(b)-len(dst)-HeaderSize) > 0xffffffff {
+		return nil, fmt.Errorf("%w: payload of %d bytes", ErrTooLarge, len(b)-len(dst)-HeaderSize)
 	}
 
-	b[0] = byte(f.Opcode())
-	binary.BigEndian.PutUint32(b[1:HeaderSize], uint32(len(b)-HeaderSize))
+	b[len(dst)] = byte(f.Opcode())
+	binary.BigEndian.PutUint32(b[len(dst)+1:len(dst)+HeaderSize], uint32(len(b)-len(dst)-HeaderSize))
 	return b, nil
 }
 
@@ -403,15 +408,24 @@ func Decode(op Opcode, payload []byte) (Frame, error) {
 	}
 
 	d := &decoder{b: payload}
-	if err := f.decode(d); err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-
-	if len(d.b) != 0 {
-		return nil, fmt.Errorf("%s: %w: %d trailing bytes", op, ErrMalformed, len(d.b))
+	if err := decoded(op, d, f.decode(d)); err != nil {
+		return nil, err
 	}
 
 	return f, nil
+}
+
+// decoded checks the result of decoding a frame.
+func decoded(op Opcode, d *decoder, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+
+	if len(d.b) != 0 {
+		return fmt.Errorf("%s: %w: %d trailing bytes", op, ErrMalformed, len(d.b))
+	}
+
+	return nil
 }
 
 // flusher is implemented by buffered streams, e.g. QUIC streams.
@@ -419,57 +433,34 @@ type flusher interface {
 	Flush() error
 }
 
-// VectorThreshold is the body size at which Write sends a frame's body as its own buffer instead
+// VectorThreshold is the body size at which a Writer sends a frame's body as its own buffer instead
 // of copying it into the encoded frame. below it a copy is cheaper than the extra write.
 const VectorThreshold = 4 << 10
 
 // vectored frames carry a body that can be written without copying it.
 type vectored interface {
 	Frame
-	// vectors of the payload: everything before the body, the body, and everything after it.
-	vectors(prefix []byte) (_ []byte, body []byte, suffix []byte, err error)
+	// vectors appends the payload, except for the body, to b. b[:split] precedes the body and
+	// b[split:] follows it.
+	vectors(b []byte) (_ []byte, split int, body []byte, err error)
 }
 
-func (t Pub) vectors(b []byte) (_ []byte, body []byte, suffix []byte, err error) {
+func (t *Pub) vectors(b []byte) (_ []byte, split int, body []byte, err error) {
 	b = append(b, t.Topic[:]...)
 	if b, err = appendShort(b, t.Options); err != nil {
-		return nil, nil, nil, err
+		return nil, 0, nil, err
 	}
-	return binary.BigEndian.AppendUint32(b, uint32(len(t.Body))), t.Body, nil, nil
+	b = binary.BigEndian.AppendUint32(b, uint32(len(t.Body)))
+	return b, len(b), t.Body, nil
 }
 
-func (t Msg) vectors(b []byte) (_ []byte, body []byte, suffix []byte, err error) {
+func (t *Msg) vectors(b []byte) (_ []byte, split int, body []byte, err error) {
 	b = append(b, t.ID[:]...)
 	b = append(b, t.Topic[:]...)
 	b = binary.BigEndian.AppendUint32(b, uint32(len(t.Body)))
-	suffix, err = appendShort(nil, t.Options)
-	return b, t.Body, suffix, err
-}
-
-// Write the frame to w, flushing w when it is buffered. callers serialize writes. bodies of
-// VectorThreshold bytes or more are written from the frame without being copied; writers that
-// support vectored io (e.g. net.Conn) receive the frame in a single call.
-func Write(w io.Writer, f Frame) error {
-	if v, ok := f.(vectored); ok && bodylen(f) >= VectorThreshold {
-		if err := writevectored(w, v); err != nil {
-			return err
-		}
-	} else {
-		b, err := Encode(f)
-		if err != nil {
-			return err
-		}
-
-		if _, err := w.Write(b); err != nil {
-			return err
-		}
-	}
-
-	if fl, ok := w.(flusher); ok {
-		return fl.Flush()
-	}
-
-	return nil
+	split = len(b)
+	b, err = appendShort(b, t.Options)
+	return b, split, t.Body, err
 }
 
 func bodylen(f Frame) int {
@@ -483,9 +474,54 @@ func bodylen(f Frame) int {
 	}
 }
 
-func writevectored(w io.Writer, f vectored) error {
-	prefix, body, suffix, err := f.vectors(make([]byte, HeaderSize, 64))
+// Writer writes frames to a stream, reusing its buffers between frames. it is not safe for concurrent use.
+type Writer struct {
+	w   io.Writer
+	buf []byte
+	vec [3][]byte
+	out net.Buffers
+}
+
+// NewWriter of frames to w.
+func NewWriter(w io.Writer) *Writer {
+	return &Writer{w: w}
+}
+
+// Write the frame, flushing the stream when it is buffered. bodies of VectorThreshold bytes or more
+// are written from the frame without being copied; streams that support vectored io (e.g. net.Conn)
+// receive the frame in a single call.
+func (t *Writer) Write(f Frame) (err error) {
+	if v, ok := f.(vectored); ok && bodylen(f) >= VectorThreshold {
+		err = t.writevectored(v)
+	} else {
+		err = t.writeencoded(f)
+	}
 	if err != nil {
+		return err
+	}
+
+	if fl, ok := t.w.(flusher); ok {
+		return fl.Flush()
+	}
+
+	return nil
+}
+
+func (t *Writer) writeencoded(f Frame) (err error) {
+	if t.buf, err = encode(t.buf[:0], f); err != nil {
+		return err
+	}
+
+	_, err = t.w.Write(t.buf)
+	return err
+}
+
+func (t *Writer) writevectored(f vectored) (err error) {
+	var (
+		split int
+		body  []byte
+	)
+	if t.buf, split, body, err = f.vectors(append(t.buf[:0], make([]byte, HeaderSize)...)); err != nil {
 		return err
 	}
 
@@ -493,27 +529,48 @@ func writevectored(w io.Writer, f vectored) error {
 		return fmt.Errorf("%w: field of %d bytes exceeds the uint32 limit", ErrTooLarge, len(body))
 	}
 
-	n := uint64(len(prefix) - HeaderSize + len(body) + len(suffix))
+	n := uint64(len(t.buf) - HeaderSize + len(body))
 	if n > 0xffffffff {
 		return fmt.Errorf("%w: payload of %d bytes", ErrTooLarge, n)
 	}
 
-	prefix[0] = byte(f.Opcode())
-	binary.BigEndian.PutUint32(prefix[1:HeaderSize], uint32(n))
+	t.buf[0] = byte(f.Opcode())
+	binary.BigEndian.PutUint32(t.buf[1:HeaderSize], uint32(n))
 
-	bufs := net.Buffers{prefix, body}
-	if len(suffix) > 0 {
-		bufs = append(bufs, suffix)
+	t.vec = [3][]byte{t.buf[:split], body, t.buf[split:]}
+	t.out = t.vec[:]
+	if len(t.vec[2]) == 0 {
+		t.out = t.vec[:2]
 	}
 
-	_, err = bufs.WriteTo(w)
+	_, err = t.out.WriteTo(t.w)
+	clear(t.vec[:])
 	return err
 }
 
-// Reader reads frames from a stream.
+// Write the frame to w, see Writer.Write. a Writer reuses its buffers between frames.
+func Write(w io.Writer, f Frame) error {
+	return NewWriter(w).Write(f)
+}
+
+// Reader reads frames from a stream. it is not safe for concurrent use.
 type Reader struct {
-	r   io.Reader
-	max uint32
+	r      io.Reader
+	max    uint32
+	reuse  bool
+	header [HeaderSize]byte
+	buf    []byte
+	frames struct {
+		pub     Pub
+		sub     Sub
+		msg     Msg
+		ack     Ack
+		create  Create
+		delete  Delete
+		replace Replace
+		ok      OK
+		err     Err
+	}
 }
 
 // NewReader of frames up to DefaultMaxFrame bytes.
@@ -527,19 +584,35 @@ func (t *Reader) Limit(n uint32) *Reader {
 	return t
 }
 
-// Read the next frame. io.EOF is returned when the stream ends between frames.
+// Reuse the payload buffer between frames, the byte slices of a frame (bodies, options and payloads)
+// are then only valid until the next Read. without it every payload is freshly allocated.
+func (t *Reader) Reuse() *Reader {
+	t.reuse = true
+	return t
+}
+
+// Read the next frame. io.EOF is returned when the stream ends between frames. the frame itself is
+// reused by the reader and is only valid until the next Read, see Reuse for its byte slices.
 func (t *Reader) Read() (Frame, error) {
-	var header [HeaderSize]byte
-	if _, err := io.ReadFull(t.r, header[:]); err != nil {
+	if _, err := io.ReadFull(t.r, t.header[:]); err != nil {
 		return nil, err
 	}
 
-	n := binary.BigEndian.Uint32(header[1:])
+	n := binary.BigEndian.Uint32(t.header[1:])
 	if n > t.max {
 		return nil, fmt.Errorf("%w: payload of %d bytes exceeds %d", ErrTooLarge, n, t.max)
 	}
 
-	payload := make([]byte, n)
+	var payload []byte
+	if t.reuse {
+		if uint32(cap(t.buf)) < n {
+			t.buf = make([]byte, n)
+		}
+		payload = t.buf[:n]
+	} else {
+		payload = make([]byte, n)
+	}
+
 	if _, err := io.ReadFull(t.r, payload); err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil, io.ErrUnexpectedEOF
@@ -547,5 +620,48 @@ func (t *Reader) Read() (Frame, error) {
 		return nil, err
 	}
 
-	return Decode(Opcode(header[0]), payload)
+	op := Opcode(t.header[0])
+	d := decoder{b: payload}
+	var (
+		f   Frame
+		err error
+	)
+	// concrete calls keep the decoder off the heap.
+	switch op {
+	case OpPub:
+		t.frames.pub = Pub{}
+		f, err = &t.frames.pub, t.frames.pub.decode(&d)
+	case OpSub:
+		t.frames.sub = Sub{}
+		f, err = &t.frames.sub, t.frames.sub.decode(&d)
+	case OpMsg:
+		t.frames.msg = Msg{}
+		f, err = &t.frames.msg, t.frames.msg.decode(&d)
+	case OpAck:
+		t.frames.ack = Ack{}
+		f, err = &t.frames.ack, t.frames.ack.decode(&d)
+	case OpCreate:
+		t.frames.create = Create{}
+		f, err = &t.frames.create, t.frames.create.decode(&d)
+	case OpDelete:
+		t.frames.delete = Delete{}
+		f, err = &t.frames.delete, t.frames.delete.decode(&d)
+	case OpReplace:
+		t.frames.replace = Replace{}
+		f, err = &t.frames.replace, t.frames.replace.decode(&d)
+	case OpOK:
+		t.frames.ok = OK{}
+		f, err = &t.frames.ok, t.frames.ok.decode(&d)
+	case OpErr:
+		t.frames.err = Err{}
+		f, err = &t.frames.err, t.frames.err.decode(&d)
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrUnknownOpcode, op)
+	}
+
+	if err = decoded(op, &d, err); err != nil {
+		return nil, err
+	}
+
+	return f, nil
 }

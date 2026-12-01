@@ -177,24 +177,24 @@ func BenchmarkPipeFrames(b *testing.B) {
 
 			// echo every frame back, as a broker would reply.
 			go func() {
-				r := protocol.NewReader(server)
+				r, w := protocol.NewReader(server).Reuse(), protocol.NewWriter(server)
 				for {
 					f, err := r.Read()
 					if err != nil {
 						return
 					}
-					if err := protocol.Write(server, f); err != nil {
+					if err := w.Write(f); err != nil {
 						return
 					}
 				}
 			}()
 
 			frame := &protocol.Pub{Topic: TopicID("t"), Body: make([]byte, size)}
-			r := protocol.NewReader(client)
+			r, w := protocol.NewReader(client).Reuse(), protocol.NewWriter(client)
 			b.SetBytes(int64(size))
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := protocol.Write(client, frame); err != nil {
+				if err := w.Write(frame); err != nil {
 					b.Fatal(err)
 				}
 				if _, err := r.Read(); err != nil && err != io.EOF {
