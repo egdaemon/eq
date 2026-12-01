@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egdaemon/eg/egq/egqpb"
-	"github.com/egdaemon/eg/egq/internal/testx"
+	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/egq/internal/testx"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/eg/egq/egqpb"
+	"github.com/egdaemon/egq/egqpb"
 	"google.golang.org/protobuf/proto"
 )
 

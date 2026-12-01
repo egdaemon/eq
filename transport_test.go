@@ -21,9 +21,9 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/egdaemon/eg/egq/egqpb"
-	"github.com/egdaemon/eg/egq/internal/testx"
-	"github.com/egdaemon/eg/egq/protocol"
+	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/egq/internal/testx"
+	"github.com/egdaemon/egq/protocol"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/quic"
 )

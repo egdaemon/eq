@@ -1,4 +1,4 @@
-module github.com/egdaemon/eg/egq
+module github.com/egdaemon/egq
 
 go 1.27.2
 

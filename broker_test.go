@@ -13,7 +13,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/egdaemon/eg/egq/internal/testx"
+	"github.com/egdaemon/egq/internal/testx"
 	"github.com/stretchr/testify/require"
 )
 

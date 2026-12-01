@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/eg/egq/egqpb"
-	"github.com/egdaemon/eg/egq/protocol"
+	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/egq/protocol"
 )
 
 // session is a single stream with a client. a session may issue any number of requests and hold at most one subscription.

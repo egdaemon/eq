@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egdaemon/eg/egq/egqpb"
-	"github.com/egdaemon/eg/egq/protocol"
+	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/egq/protocol"
 )
 
 // Client of a broker over any transport, see NewMemory, NewUnix and NewQUIC.

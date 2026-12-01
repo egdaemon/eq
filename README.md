@@ -5,7 +5,7 @@ disk and delivers them to consumers in-process or over QUIC, unix sockets or in-
 the same API.
 
 ```
-go get github.com/egdaemon/eg/egq
+go get github.com/egdaemon/egq
 ```
 
 - **Durable:** messages are written to disk before `Publish` returns, with configurable fsync frequency.
@@ -29,7 +29,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/egdaemon/eg/egq"
+	"github.com/egdaemon/egq"
 	"golang.org/x/sync/errgroup"
 )
 

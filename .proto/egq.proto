@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package egq;
 
-option go_package = "github.com/egdaemon/eg/egq/egqpb";
+option go_package = "github.com/egdaemon/egq/egqpb";
 
 // RecordMeta describes a message stored in a segment log. records are laid out as
 // [len u32][crc32c u32][meta_len u16][RecordMeta][body], the body is stored raw after its

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/egdaemon/eg/egq/egqpb"
-	"github.com/egdaemon/eg/egq/protocol"
+	"github.com/egdaemon/egq/egqpb"
+	"github.com/egdaemon/egq/protocol"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
