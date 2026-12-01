@@ -19,6 +19,9 @@ message TopicOptions {
   uint32 buckets = 1;
   // how long a delivered message may go unacknowledged before it is delivered again, in nanoseconds.
   int64 inflight_timeout_ns = 2;
+  // fsync the logs after this many messages. zero is treated as 1, every message.
+  // 4294967295 (uint32 max) never fsyncs; writeback is left to the operating system.
+  uint32 sync_every = 3;
 }
 
 // PublishOptions are the options of a PUB frame.

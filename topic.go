@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,10 @@ const (
 	DefaultBuckets = 4
 	// DefaultInflightTimeout before an unacknowledged message is delivered again.
 	DefaultInflightTimeout = 30 * time.Second
+	// DefaultSyncEvery fsyncs every message, a message is durable once publishing it returns.
+	DefaultSyncEvery = 1
+	// SyncNever never fsyncs the logs, writeback is left to the operating system.
+	SyncNever = math.MaxUint32
 )
 
 // TopicOption configures a topic.
@@ -39,6 +44,15 @@ func TopicOptionInflightTimeout(d time.Duration) TopicOption {
 	}
 }
 
+// TopicOptionSyncEvery fsyncs the topic's logs after every n messages. until then published messages
+// survive the process crashing but may be lost if the operating system does. SyncNever leaves writeback
+// to the operating system entirely.
+func TopicOptionSyncEvery(n uint32) TopicOption {
+	return func(o *egqpb.TopicOptions) {
+		o.SyncEvery = n
+	}
+}
+
 func topicoptions(options ...TopicOption) *egqpb.TopicOptions {
 	o := &egqpb.TopicOptions{}
 	for _, opt := range options {
@@ -55,6 +69,10 @@ func normalizetopic(o *egqpb.TopicOptions) *egqpb.TopicOptions {
 
 	if o.InflightTimeoutNs <= 0 {
 		o.InflightTimeoutNs = int64(DefaultInflightTimeout)
+	}
+
+	if o.SyncEvery == 0 {
+		o.SyncEvery = DefaultSyncEvery
 	}
 
 	return o
@@ -138,12 +156,18 @@ type topic struct {
 	options *egqpb.TopicOptions
 	// committed size of every log by window then bucket, readers never read past it.
 	segments map[int64][]int64
+	// sizes of the logs when the topic was opened, after recovering them. channel state saved
+	// before the topic opened can only refer to data within them.
+	recovered map[int64][]int64
 	// windows with at least one log, ascending. the last is the head, the only window written to.
 	windows []int64
 	// timestamp of the last record written, timestamps strictly increase.
 	last int64
-	// nosync skips fsync on append, only used to seed benchmarks quickly.
-	nosync   bool
+	// logs written since they were last fsynced, and how many messages that covers.
+	dirty    map[segkey]struct{}
+	unsynced uint32
+	// number of times the logs were fsynced, for tests.
+	syncs uint64
 	writers  map[segkey]*os.File
 	readers  map[segkey]*os.File
 	notify   chan struct{}
@@ -172,6 +196,7 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 		segments: make(map[int64][]int64),
 		writers:  make(map[segkey]*os.File),
 		readers:  make(map[segkey]*os.File),
+		dirty:    make(map[segkey]struct{}),
 		notify:   make(chan struct{}),
 		channels: make(map[string]*channel),
 		done:     make(chan struct{}),
@@ -203,6 +228,11 @@ func opentopic(dir, name string, flush time.Duration) (_ *topic, err error) {
 		}
 	}
 
+	t.recovered = make(map[int64][]int64, len(t.segments))
+	for window, sizes := range t.segments {
+		t.recovered[window] = slices.Clone(sizes)
+	}
+
 	return t, nil
 }
 
@@ -231,7 +261,7 @@ func bucketof(ts int64, buckets uint32) uint8 {
 	return uint8(xxh3.Hash(binary.BigEndian.AppendUint64(nil, uint64(ts))) % uint64(buckets))
 }
 
-// append the message to the log, it is durable once append returns.
+// append the message to the log, see TopicOptionSyncEvery for when it is durable.
 func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -258,14 +288,16 @@ func (t *topic) append(now time.Time, delay time.Duration, body []byte) (ID, err
 		return ID{}, err
 	}
 
-	if !t.nosync {
-		if err := w.Sync(); err != nil {
-			return ID{}, err
-		}
-	}
-
 	t.last = ts
 	t.setsize(k, offset+int64(len(encoded)))
+	if t.options.SyncEvery != SyncNever {
+		t.dirty[k] = struct{}{}
+		if t.unsynced++; t.unsynced >= t.options.SyncEvery {
+			if err := t.sync(); err != nil {
+				return ID{}, err
+			}
+		}
+	}
 	if head, ok := t.head(); !ok || head < k.window {
 		t.windows = append(t.windows, k.window)
 	}
@@ -282,11 +314,24 @@ func (t *topic) writer(k segkey) (*os.File, error) {
 		return w, nil
 	}
 
+	// logs of previous windows are complete, sync them so a later sync covers every message before it.
+	var errs []error
 	for wk, w := range t.writers {
-		if wk.window < k.window {
-			w.Close()
-			delete(t.writers, wk)
+		if wk.window >= k.window {
+			continue
 		}
+
+		if _, dirty := t.dirty[wk]; dirty {
+			errs = append(errs, w.Sync())
+			delete(t.dirty, wk)
+			t.syncs++
+		}
+		errs = append(errs, w.Close())
+		delete(t.writers, wk)
+	}
+
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
 	}
 
 	path := segpath(t.dir, k)
@@ -303,6 +348,21 @@ func (t *topic) writer(k segkey) (*os.File, error) {
 	return w, nil
 }
 
+// sync every log written since the last sync, the caller must hold mu.
+func (t *topic) sync() error {
+	var errs []error
+	for k := range t.dirty {
+		if w, ok := t.writers[k]; ok {
+			errs = append(errs, w.Sync())
+		}
+	}
+
+	clear(t.dirty)
+	t.unsynced = 0
+	t.syncs++
+	return errors.Join(errs...)
+}
+
 // segment copies the committed sizes of the logs of the window into dst, indexed by bucket.
 func (t *topic) segment(window int64, dst []int64) []int64 {
 	t.mu.Lock()
@@ -313,6 +373,14 @@ func (t *topic) segment(window int64, dst []int64) []int64 {
 // size of the log, the caller must hold mu.
 func (t *topic) size(k segkey) int64 {
 	if sizes := t.segments[k.window]; int(k.bucket) < len(sizes) {
+		return sizes[k.bucket]
+	}
+	return 0
+}
+
+// recoveredsize of the log when the topic opened, the caller must hold mu.
+func (t *topic) recoveredsize(k segkey) int64 {
+	if sizes := t.recovered[k.window]; int(k.bucket) < len(sizes) {
 		return sizes[k.bucket]
 	}
 	return 0
@@ -424,6 +492,9 @@ func (t *topic) close() error {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if len(t.dirty) > 0 {
+		errs = append(errs, t.sync())
+	}
 	for _, f := range t.writers {
 		errs = append(errs, f.Close())
 	}

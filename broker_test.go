@@ -424,3 +424,133 @@ func TestBrokerRestart(t *testing.T) {
 		testx.Nothing(t, received, 100*time.Millisecond)
 	})
 }
+
+func TestBrokerSync(t *testing.T) {
+	ctx := t.Context()
+
+	syncs := func(t *testing.T, b *Broker, name string) uint64 {
+		tp := testx.MustT(b.lookup(TopicID(name)))(t)
+		tp.mu.Lock()
+		defer tp.mu.Unlock()
+		return tp.syncs
+	}
+
+	publish := func(t *testing.T, b *Broker, name string, n int) {
+		for _, body := range sequence("m", n) {
+			require.NoError(t, b.Publish(ctx, name, []byte(body)))
+		}
+	}
+
+	t.Run("every message by default", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t"))
+		publish(t, b, "t", 5)
+		require.Equal(t, uint64(5), syncs(t, b, "t"))
+	})
+
+	t.Run("every n messages", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(3), TopicOptionBuckets(4)))
+		publish(t, b, "t", 7)
+		require.Equal(t, uint64(2), syncs(t, b, "t"))
+	})
+
+	t.Run("never", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(SyncNever)))
+		publish(t, b, "t", 50)
+		tp := testx.MustT(b.lookup(TopicID("t")))(t)
+		require.NoError(t, tp.close())
+		require.Zero(t, tp.syncs)
+	})
+
+	t.Run("pending messages are synced on close", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(100)))
+		publish(t, b, "t", 5)
+		tp := testx.MustT(b.lookup(TopicID("t")))(t)
+		require.Zero(t, tp.syncs)
+		require.NoError(t, tp.close())
+		require.Equal(t, uint64(1), tp.syncs)
+	})
+
+	t.Run("logs of a completed window are synced", func(t *testing.T) {
+		b := newbroker(t)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(100), TopicOptionBuckets(1)))
+		tp := testx.MustT(b.lookup(TopicID("t")))(t)
+		start := time.Now().Add(-time.Hour)
+		_ = testx.MustT(tp.append(start, 0, []byte("a")))(t)
+		_ = testx.MustT(tp.append(start.Add(Window), 0, []byte("b")))(t)
+		require.Equal(t, uint64(1), syncs(t, b, "t"))
+	})
+
+	t.Run("option survives a restart and is normalized", func(t *testing.T) {
+		root := t.TempDir()
+		b := testx.MustT(New(root))(t)
+		require.NoError(t, b.Create(ctx, "a", TopicOptionSyncEvery(7)))
+		require.NoError(t, b.Create(ctx, "b", TopicOptionSyncEvery(0)))
+		require.NoError(t, b.Close())
+
+		b = testx.MustT(New(root))(t)
+		defer b.Close()
+		require.Equal(t, uint32(7), testx.MustT(b.lookup(TopicID("a")))(t).options.SyncEvery)
+		require.Equal(t, uint32(DefaultSyncEvery), testx.MustT(b.lookup(TopicID("b")))(t).options.SyncEvery)
+	})
+
+	t.Run("channels recover when unsynced messages are lost", func(t *testing.T) {
+		root := t.TempDir()
+		b := testx.MustT(New(root))(t)
+		require.NoError(t, b.Create(ctx, "t", TopicOptionSyncEvery(SyncNever), TopicOptionBuckets(1), TopicOptionInflightTimeout(time.Hour)))
+		publish(t, b, "t", 4)
+
+		// m0 and m1 are acknowledged, m2 is in flight, m3 has been read.
+		received := make(chan *Message, 4)
+		sub := testx.MustT(b.Connect(ctx, "t", "c", HandlerFunc(func(ctx context.Context, m *Message) error {
+			received <- m
+			if string(m.Body) == "m2" {
+				return errors.New("boom")
+			}
+			return nil
+		}), ConsumerOptionMaxInFlight(4)))(t)
+		require.ElementsMatch(t, sequence("m", 4), bodies(t, received, 4))
+		require.NoError(t, sub.Close())
+
+		tp := testx.MustT(b.lookup(TopicID("t")))(t)
+		head, _ := tp.head()
+		k := segkey{window: head}
+		path := segpath(tp.dir, k)
+		require.NoError(t, b.Close())
+
+		// the operating system crashed and only m0 and m1 made it to disk.
+		var keep int64
+		f := testx.MustT(os.Open(path))(t)
+		for range 2 {
+			_, n, err := readrecord(f, keep)
+			require.NoError(t, err)
+			keep += n
+		}
+		require.NoError(t, f.Close())
+		require.NoError(t, os.Truncate(path, keep))
+
+		b = testx.MustT(New(root))(t)
+		defer b.Close()
+		after1 := testx.MustT(b.lookup(TopicID("t")))(t)
+		id1 := testx.MustT(after1.append(time.Now(), 0, []byte("after-1")))(t)
+		require.Equal(t, keep, id1.Offset(), "new messages are written where the recovered log ends")
+		require.NoError(t, b.Publish(ctx, "t", []byte("after-2")))
+
+		sub = testx.MustT(b.Connect(ctx, "t", "c", collect(received)))(t)
+		defer sub.Close()
+		for _, expected := range []string{"after-1", "after-2"} {
+			m := testx.Receive(t, received, wait)
+			require.Equal(t, expected, string(m.Body))
+			require.Equal(t, uint32(1), m.Attempts)
+		}
+		testx.Nothing(t, received, 100*time.Millisecond)
+		select {
+		case <-sub.Done():
+			require.FailNow(t, "subscription ended", "%v", sub.Err())
+		default:
+		}
+	})
+}

@@ -111,9 +111,10 @@ func TestTransportAdmin(t *testing.T) {
 
 	eachtransport(t, func(t *testing.T, b *Broker, c *Client) {
 		require.ErrorIs(t, c.Publish(ctx, "t", []byte("x")), ErrNotFound)
-		require.NoError(t, c.Create(ctx, "t", TopicOptionBuckets(2), TopicOptionInflightTimeout(time.Minute)))
+		require.NoError(t, c.Create(ctx, "t", TopicOptionBuckets(2), TopicOptionInflightTimeout(time.Minute), TopicOptionSyncEvery(10)))
 		tp := testx.MustT(b.lookup(TopicID("t")))(t)
 		require.Equal(t, uint32(2), tp.options.Buckets)
+		require.Equal(t, uint32(10), tp.options.SyncEvery)
 		require.Equal(t, time.Minute, tp.inflightTimeout())
 
 		require.ErrorIs(t, c.Create(ctx, "", TopicOptionBuckets(2)), ErrInvalid)

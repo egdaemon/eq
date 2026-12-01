@@ -115,6 +115,11 @@ func openchannel(t *topic, name string) (*channel, error) {
 	return c, nil
 }
 
+// load the channel's state, the caller must hold the topic's mu.
+//
+// unless every message is fsynced the logs may have lost messages the channel had already read
+// when the operating system crashed. positions beyond the recovered logs are clamped to their end,
+// and pending messages that no longer exist are dropped, so the channel never reads from the middle of a record.
 func (c *channel) load() error {
 	encoded, err := os.ReadFile(c.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -131,9 +136,18 @@ func (c *channel) load() error {
 
 	c.window = state.WindowMs
 	c.offsets = state.Offsets
+	for b := range c.offsets {
+		c.offsets[b] = min(c.offsets[b], c.t.recoveredsize(segkey{window: c.window, bucket: uint8(b)}))
+	}
+
 	now := time.Now()
 	for _, p := range state.Pending {
 		e := &entry{id: IDFromBytes(p.Id), at: time.Unix(0, p.AtNs), attempts: p.Attempts}
+		if e.id.Offset() >= c.t.recoveredsize(segkey{window: e.id.windowms(), bucket: e.id.Bucket()}) {
+			c.dirty = true
+			continue
+		}
+
 		// nobody holds a message delivered before a restart, it is delivered again right away.
 		if p.Inflight {
 			e.at = now

@@ -50,6 +50,31 @@ func benchtransports() []struct {
 	return out
 }
 
+// BenchmarkPublishSync measures publishing directly to the broker as fsync becomes less frequent.
+func BenchmarkPublishSync(b *testing.B) {
+	for _, every := range []uint32{1, 10, 100, 1000, SyncNever} {
+		name := fmt.Sprintf("every=%d", every)
+		if every == SyncNever {
+			name = "every=never"
+		}
+
+		b.Run(name, func(b *testing.B) {
+			ctx := b.Context()
+			broker := newbroker(b)
+			require.NoError(b, broker.Create(ctx, "t", TopicOptionSyncEvery(every)))
+			body := make([]byte, 1<<10)
+
+			b.SetBytes(int64(len(body)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := broker.Publish(ctx, "t", body); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // BenchmarkPublish measures durable publishes, every publish is fsynced before it returns.
 func BenchmarkPublish(b *testing.B) {
 	for _, tr := range benchtransports() {
@@ -77,16 +102,7 @@ func BenchmarkPublish(b *testing.B) {
 // BenchmarkPublish; seeding that way would make the untimed setup dominate on a real disk.
 func seed(b *testing.B, broker *Broker, topic string, body []byte, n int) {
 	b.Helper()
-	tp := testx.MustT(broker.lookup(TopicID(topic)))(b)
-	tp.mu.Lock()
-	tp.nosync = true
-	tp.mu.Unlock()
-	defer func() {
-		tp.mu.Lock()
-		tp.nosync = false
-		tp.mu.Unlock()
-	}()
-
+	require.NoError(b, broker.Create(b.Context(), topic, TopicOptionSyncEvery(SyncNever)))
 	for range n {
 		require.NoError(b, broker.Publish(b.Context(), topic, body))
 	}
@@ -100,7 +116,6 @@ func BenchmarkConsume(b *testing.B) {
 				ctx := b.Context()
 				broker := newbroker(b)
 				c := tr.client(b, broker)
-				require.NoError(b, broker.Create(ctx, "t"))
 				body := make([]byte, 1<<10)
 				seed(b, broker, "t", body, b.N)
 
